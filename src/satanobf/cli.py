@@ -13,7 +13,8 @@ from typing import Optional, Sequence
 from . import __version__
 from .core import ObfuscationOptions, obfuscate_file, obfuscate_project, obfuscate_source, write_mapping, copy_project_data
 from .exceptions import SatanObfError
-from .native import build_native_runtime
+from .native import build_native_runtime, build_vm_runtime
+from .vm import create_vm_payload, render_vm_loader
 
 LEVELS = {
     1: (False, False, 1, False),
@@ -42,8 +43,14 @@ def _build_parser() -> argparse.ArgumentParser:
     obf.add_argument("--no-rename-builtins", action="store_true", help="Disable builtin aliases, including at levels 4 and 5.")
     obf.add_argument("--strings", action="store_true", help="Force XOR string encoding on.")
     obf.add_argument("--numbers", action="store_true", help="Force integer encoding on.")
-    obf.add_argument("--runtime", choices=("python", "native", "none"), default="python",
-                     help="Ship the Python runtime or compile its decoder to a native extension (.pyd on Windows).")
+    obf.add_argument("--runtime", choices=("python", "native", "vm", "none"), default="python",
+                     help="python/native = literal decoder; vm = .py loader plus native CPython-VM launcher (.pyd on Windows).")
+    obf.add_argument("--xor", action=argparse.BooleanOptionalAction, default=True,
+                     help="Enable per-build BLAKE2s-derived XOR stream for VM payloads (default: enabled).")
+    obf.add_argument("--pack", choices=("zlib", "none"), default="zlib",
+                     help="Compress VM bytecode before storing it as byte values (default: zlib).")
+    obf.add_argument("--anti-tamper", action=argparse.BooleanOptionalAction, default=True,
+                     help="Verify the VM payload SHA-256 digest at load time (default: enabled).")
     obf.add_argument("--pyc", action="store_true", help="Also compile output to ordinary Python bytecode (.pyc).")
     obf.add_argument("--map-file", type=Path, help="Write the private reverse-name mapping JSON.")
     obf.add_argument("--copy-data", action="store_true", help="Copy non-Python data files (opt-in).")
@@ -68,7 +75,7 @@ def _selected_options(args: argparse.Namespace) -> ObfuscationOptions:
         encode_strings=strings or args.strings,
         encode_numbers=numbers or args.numbers,
         encoding_rounds=rounds,
-        use_runtime=args.runtime != "none",
+        use_runtime=args.runtime not in {"none", "vm"},
         rename_builtins=builtins,
     )
 
@@ -131,13 +138,33 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             destination = args.output
         else:
             destination = args.output / args.input.name
-        result = obfuscate_file(args.input, destination, options=selected)
-        results = {args.input.name: result}
         output_root = destination.parent
-        print(f"Created: {destination}")
+        if args.runtime == "vm":
+            with tokenize.open(str(args.input)) as stream:
+                source_text = stream.read()
+            result = obfuscate_source(source_text, options=selected, filename=str(args.input))
+            payload = create_vm_payload(
+                result.code,
+                str(args.input),
+                xor_enabled=args.xor,
+                compressed=args.pack == "zlib",
+                anti_tamper=args.anti_tamper,
+            )
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(render_vm_loader(payload), encoding="utf-8")
+            print(f"Created VM loader: {destination}")
+        else:
+            result = obfuscate_file(args.input, destination, options=selected)
+            print(f"Created: {destination}")
+        results = {args.input.name: result}
         if args.pyc:
             print(f"Compiled: {_compile_pyc(destination)}")
     elif args.input.is_dir():
+        if args.runtime == "vm":
+            raise SatanObfError(
+                "The VM mode currently supports one .py file per invocation. "
+                "Use the normal runtime for a multi-file project."
+            )
         output_root = args.output
         results = obfuscate_project(args.input, output_root, options=selected)
         print(f"Created {len(results)} Python file(s) in: {output_root}")
@@ -149,7 +176,12 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
     else:
         raise SatanObfError(f"Unsupported input: {args.input}")
 
-    if args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers)):
+    if args.runtime == "vm":
+        vm_file = build_vm_runtime(output_root)
+        print(f"Native VM runtime: {vm_file}")
+        if args.anti_tamper:
+            print("Integrity check: SHA-256 enabled (tamper-evidence, not a cryptographic signature).")
+    elif args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers)):
         runtime_file = _copy_runtime_helper(output_root)
         print(f"Runtime: {runtime_file}")
         if args.runtime == "native":
@@ -183,7 +215,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "info":
             print(f"SATANOBF {__version__}")
             print("Levels: 1=rename locals, 2=+BLAKE2s-derived XOR strings, 3=+XOR integers, 4=+2 seed-derivation rounds and aliases, 5=+3 rounds.")
-            print("Runtime: portable Python facade; optional native decoder compiled as .pyd on Windows.")
+            print("VM mode: .py byte loader + native _satanobf_vm extension; CPython-version-specific marshal bytecode.")
+            print("Runtime: python/native literal decoder, or vm mode with a CPython-VM launcher compiled as .pyd on Windows.")
             print("Built-in aliasing is conservative and skips names shadowed anywhere in the module.")
             return 0
     except (SatanObfError, OSError, RuntimeError, py_compile.PyCompileError) as exc:
