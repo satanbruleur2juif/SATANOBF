@@ -1,72 +1,69 @@
-# SATANOBF
+# SATANOBF 1.1.0
 
-**SATANOBF** is an experimental Python source-code obfuscation toolkit designed to become both a reusable Python library and a command-line tool.
+SATANOBF is an AST-based Python source obfuscator. It applies configurable source transformations and validates the generated Python before writing it.
 
-Its goal is to make Python source code harder to read and casually reverse-engineer while preserving the program's intended behavior as reliably as possible.
+## Install
 
-> [!WARNING]
-> SATANOBF is in early development. Its API, command-line interface, transformations, and supported Python versions are not finalized. This project is not ready for production use.
+From a local checkout of this repository:
 
-## Project goals
+~~~powershell
+python -m pip install .
+~~~
 
-- **Reusable package** — provide a library that can be integrated into Python projects.
-- **Command-line interface** — make common obfuscation tasks accessible from the terminal.
-- **Modular transformations** — organize obfuscation into independent, configurable stages.
-- **Syntax-aware processing** — analyze Python code structurally instead of relying only on text replacement.
-- **Behavior preservation** — prioritize transformations that maintain the original program's behavior.
-- **Validation and testing** — check transformed output with automated tests and regression cases.
+Or install the release wheel downloaded separately:
 
-These are development goals, not a claim that the features are already implemented.
-
-## Planned features
-
-| Feature | Status |
-| --- | --- |
-| Python package (`satanobf`) | Planned |
-| Command-line interface (`satanobf`) | Planned |
-| Python source analysis | Planned |
-| Configurable obfuscation transformations | Planned |
-| Output validation mode | Planned |
-| Compatibility and regression tests | Planned |
-| Public API documentation | Planned |
-
-## Installation
-
-SATANOBF is not currently published on PyPI, so there is no official installation command yet.
-
-The intended command, once a release is published, is:
-
-```bash
-python -m pip install satanobf
-```
-
-This command is shown for reference only and will not work until the package is published.
+~~~powershell
+python -m pip install .\satanobf-1.1.0-py3-none-any.whl
+~~~
 
 ## Usage
 
-The Python API and CLI syntax are still under development. Working examples will be added after the interfaces have been implemented and tested.
+~~~powershell
+satanobf --version
+satanobf info
+satanobf obfuscate .\SATANMAGIC.py --level 5 -o .\dist
+~~~
 
-## Compatibility
+Use the obfuscate --help command to see all options. The default level is 3.
 
-Supported Python versions and platforms have not yet been determined. Compatibility information will be documented after the test suite is established.
+## Levels
 
-## Design principles
+| Level | Transformations |
+|---|---|
+| 1 | Conservative function-local name renaming |
+| 2 | Level 1 + runtime XOR string decoding |
+| 3 | Level 2 + runtime XOR integer decoding |
+| 4 | Level 3 + two XOR rounds per encoded literal |
+| 5 | Level 3 + three XOR rounds per encoded literal |
 
-1. **Reliability:** transformed code must be tested before it is considered valid.
-2. **Modularity:** each transformation should be independently configurable and testable.
-3. **Transparency:** known limitations and compatibility issues should be documented.
-4. **Maintainability:** the implementation should remain understandable to contributors.
+Repeated XOR rounds are additional representation layers, not cryptographic encryption. The decoder helpers and key values are part of the output and can be inspected.
 
-## Limitations and security
+Useful options:
 
-Obfuscation is not encryption and cannot guarantee that a program is impossible to inspect, analyze, or reconstruct. A determined analyst may still study distributed software, including its runtime behavior.
+- --no-rename-locals disables only local-name rewriting.
+- --strings and --numbers enable the corresponding passes independently of the selected level.
+- --map-file private-map.json writes a private reverse-name mapping. Do not distribute that file.
+- --pyc also creates ordinary Python bytecode in __pycache__. A .pyc file is not a secure container or a protection guarantee.
+- --copy-data copies non-Python project data files, excluding common secret files.
 
-Only use SATANOBF on code that you own or are authorized to modify and distribute. Keep an unobfuscated backup of your source files, and test transformed programs in an appropriate environment before using them.
+## Scope and limitations
+
+- SATANOBF does not encrypt a program or guarantee that its logic cannot be reconstructed.
+- Literal encoding preserves runtime values but adds visible runtime decoder helpers.
+- Local renaming is deliberately skipped when constructs such as eval, exec, locals, globals, comprehensions, lambdas, nonlocal, pattern matching, or frame introspection make safe rewriting uncertain.
+- Function parameters, public module names, class attributes, and imported names are not renamed because doing so can break callers and reflection.
+- Comments and formatting are not preserved because the source is regenerated from the AST.
+- A custom virtual-machine runtime is not included in 1.1.0. Correctly virtualizing general Python semantics is a separate, compatibility-heavy compiler project.
+
+Use this software only on code you own or are authorized to modify. Keep a clean backup and test generated output in the target Python version.
 
 ## Development
 
-Contribution guidelines, development setup instructions, and test commands will be documented when the repository structure and development environment have been established.
+~~~powershell
+python -m pip install -e ".[dev]"
+python -m pytest
+~~~
 
 ## License
 
-SATANOBF is distributed under the MIT License. See [LICENSE](LICENSE) for details.
+SATANOBF is distributed under the MIT License. See LICENSE.
