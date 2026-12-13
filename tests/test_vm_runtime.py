@@ -75,3 +75,43 @@ def test_vm_payload_supports_plain_bytes_without_xor_or_compression():
     assert payload.digest == b""
     assert payload.compressed is False
     assert payload.xor_enabled is False
+
+
+def test_cli_vm_mode_outputs_py_loader_and_native_runtime(tmp_path: Path, monkeypatch):
+    import runpy
+
+    from satanobf.cli import main
+
+    source = tmp_path / "source.py"
+    output = tmp_path / "dist"
+    source.write_text(
+        "MESSAGE = 'protected by VM'\nANSWER = 20 + 22\n",
+        encoding="utf-8",
+    )
+    assert main([
+        "obfuscate",
+        str(source),
+        "--level",
+        "5",
+        "--runtime",
+        "vm",
+        "--xor",
+        "--pack",
+        "zlib",
+        "--anti-tamper",
+        "-o",
+        str(output),
+    ]) == 0
+
+    loader = output / "source.py"
+    assert loader.is_file()
+    assert list(output.glob("_satanobf_vm*.pyd")) or list(output.glob("_satanobf_vm*.so"))
+    assert not list(output.glob("*.exe"))
+    assert not list(output.glob("*.pyd")) or all(
+        path.name.startswith("_satanobf_vm") for path in output.glob("*.pyd")
+    )
+
+    monkeypatch.syspath_prepend(str(output))
+    namespace = runpy.run_path(str(loader))
+    assert namespace["ANSWER"] == 42
+    assert namespace["MESSAGE"] == "protected by VM"
