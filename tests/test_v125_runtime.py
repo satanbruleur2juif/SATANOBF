@@ -77,3 +77,16 @@ def test_cli_copies_python_runtime_for_obfuscated_output(tmp_path: Path, monkeyp
     monkeypatch.syspath_prepend(str(output))
     namespace = runpy.run_path(str(output / "main.py"))
     assert namespace["VALUE"] == 123
+
+
+def test_builtin_alias_avoids_imported_v1_name():
+    source = (
+        "import math as v1\\n"
+        "VALUE = print('safe')\\n"
+        "ROOT = v1.sqrt(9)\\n"
+    )
+    result = obfuscate_source(source, options=ObfuscationOptions(rename_builtins=True))
+    assert "v1 =" not in result.code
+    namespace = {}
+    exec(result.code, namespace)
+    assert namespace["ROOT"] == 3
