@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - "src/satanobf/native_runtime.c"
+      - "src/satanobf/vm_runtime.c"
+      - "src/satanobf/vm.py"
       - "src/satanobf/native.py"
       - "src/satanobf/runtime.py"
       - ".github/workflows/native-runtime.yml"
@@ -44,7 +46,7 @@ jobs:
       - name: Run test suite
         run: python -m pytest
       - name: Build native runtime
-        run: python -m satanobf build-runtime --output runtime-dist
+        run: python -m satanobf build-runtime --kind both --output runtime-dist
       - name: Upload native runtime
         uses: actions/upload-artifact@v4
         with:
