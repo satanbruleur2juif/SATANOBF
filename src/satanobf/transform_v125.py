@@ -1,0 +1,297 @@
+"""Extended AST pipeline with runtime-backed literal decoding and builtin aliases."""
+from __future__ import annotations
+
+import ast
+import secrets
+from typing import Dict, List, Optional, Set
+
+from .transform import (
+    TransformOutput,
+    _SafetyInspector,
+    _ScopePlanner,
+    _LocalRenamer,
+    _docstring_nodes,
+    _pattern_constant_nodes,
+    _fstring_constant_nodes,
+    _annotation_constant_nodes,
+    _has_future_annotations,
+    _unique_identifier,
+)
+
+_BUILTINS = (
+    "print", "len", "range", "enumerate", "zip", "str", "int", "float",
+    "bool", "list", "tuple", "dict", "set", "bytes", "bytearray", "sum",
+    "min", "max", "abs", "round", "sorted", "reversed", "all", "any",
+    "map", "filter", "ord", "chr", "hex", "oct", "bin", "repr", "format",
+    "isinstance", "issubclass", "type", "super", "property", "staticmethod",
+    "classmethod", "Exception", "ValueError", "TypeError", "RuntimeError",
+)
+
+
+class _Bindings(ast.NodeVisitor):
+    def __init__(self) -> None:
+        self.bound: Set[str] = set()
+        self.loaded: Set[str] = set()
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if isinstance(node.ctx, (ast.Store, ast.Del)):
+            self.bound.add(node.id)
+        elif isinstance(node.ctx, ast.Load):
+            self.loaded.add(node.id)
+
+    def visit_arg(self, node: ast.arg) -> None:
+        self.bound.add(node.arg)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self.bound.add(node.name)
+        self.generic_visit(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self.bound.add(node.name)
+        self.generic_visit(node)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self.bound.add(node.name)
+        self.generic_visit(node)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        self.bound.update(alias.asname or alias.name.split(".", 1)[0] for alias in node.names)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        self.bound.update(alias.asname or alias.name for alias in node.names if alias.name != "*")
+
+    def visit_Global(self, node: ast.Global) -> None:
+        self.bound.update(node.names)
+
+    def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
+        self.bound.update(node.names)
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        if node.name:
+            self.bound.add(node.name)
+        self.generic_visit(node)
+
+    def visit_MatchAs(self, node: ast.MatchAs) -> None:
+        if node.name:
+            self.bound.add(node.name)
+        self.generic_visit(node)
+
+    def visit_MatchStar(self, node: ast.MatchStar) -> None:
+        if node.name:
+            self.bound.add(node.name)
+        self.generic_visit(node)
+
+    def visit_MatchMapping(self, node: ast.MatchMapping) -> None:
+        if node.rest:
+            self.bound.add(node.rest)
+        self.generic_visit(node)
+
+
+class _BuiltinAliases(ast.NodeTransformer):
+    def __init__(self, aliases: Dict[str, str]) -> None:
+        self.aliases = aliases
+
+    def visit_Name(self, node: ast.Name) -> ast.AST:
+        if isinstance(node.ctx, ast.Load) and node.id in self.aliases:
+            node.id = self.aliases[node.id]
+        return node
+
+
+def _plan_builtin_aliases(tree: ast.Module) -> Dict[str, str]:
+    scan = _Bindings()
+    scan.visit(tree)
+    occupied = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    occupied.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
+    occupied.update(
+        node.name for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    )
+    aliases: Dict[str, str] = {}
+    index = 1
+    for name in _BUILTINS:
+        if name not in scan.loaded or name in scan.bound:
+            continue
+        while f"v{index}" in occupied:
+            index += 1
+        aliases[name] = f"v{index}"
+        occupied.add(f"v{index}")
+        index += 1
+    return aliases
+
+
+def _alias_preamble(aliases: Dict[str, str]) -> List[ast.stmt]:
+    result: List[ast.stmt] = []
+    for builtin, alias in aliases.items():
+        numbers = ", ".join(str(value) for value in builtin.encode("ascii"))
+        source = (
+            f"{alias} = (__builtins__ if type(__builtins__) is dict "
+            f"else __builtins__.__dict__)[bytes(({numbers},)).decode('ascii')]"
+        )
+        result.extend(ast.parse(source).body)
+    return result
+
+
+class _LiteralEncoder(ast.NodeTransformer):
+    def __init__(self, helper: str, method: str, protected: Set[int], rounds: int,
+                 runtime_alias: Optional[str], kind: str) -> None:
+        self.helper = helper
+        self.method = method
+        self.protected = protected
+        self.rounds = rounds
+        self.runtime_alias = runtime_alias
+        self.kind = kind
+        self.used = False
+
+    def visit_Constant(self, node: ast.Constant) -> ast.AST:
+        expected = str if self.kind == "text" else int
+        if id(node) in self.protected or type(node.value) is not expected:
+            return node
+        if self.kind == "text":
+            raw = node.value.encode("utf-8", "surrogatepass")
+        else:
+            width = max(1, (node.value.bit_length() + 7) // 8)
+            raw = node.value.to_bytes(width, "big", signed=False)
+        keys = [secrets.randbelow(254) + 1 for _ in range(self.rounds)]
+        encoded = raw
+        for key in keys:
+            encoded = bytes(value ^ key for value in encoded)
+        if self.runtime_alias:
+            function: ast.expr = ast.Attribute(
+                value=ast.Name(id=self.runtime_alias, ctx=ast.Load()),
+                attr=self.method, ctx=ast.Load(),
+            )
+        else:
+            function = ast.Name(id=self.helper, ctx=ast.Load())
+        call = ast.Call(
+            func=function,
+            args=[
+                ast.Tuple(elts=[ast.Constant(value=value) for value in encoded], ctx=ast.Load()),
+                ast.Tuple(elts=[ast.Constant(value=key) for key in keys], ctx=ast.Load()),
+            ],
+            keywords=[],
+        )
+        self.used = True
+        return ast.copy_location(call, node)
+
+
+def _insert_preamble(tree: ast.Module, helper_sources: List[str], runtime_alias: Optional[str],
+                     builtin_aliases: Dict[str, str]) -> None:
+    nodes: List[ast.stmt] = []
+    for source in helper_sources:
+        nodes.extend(ast.parse(source).body)
+    if runtime_alias:
+        nodes.extend(ast.parse(f"import satanobf_runtime as {runtime_alias}").body)
+    nodes.extend(_alias_preamble(builtin_aliases))
+    index = 0
+    if tree.body and isinstance(tree.body[0], ast.Expr):
+        value = tree.body[0].value
+        if isinstance(value, ast.Constant) and type(value.value) is str:
+            index = 1
+    while index < len(tree.body):
+        node = tree.body[index]
+        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+            index += 1
+        else:
+            break
+    tree.body[index:index] = nodes
+
+
+def transform_source(
+    source: str,
+    *,
+    rename_locals: bool = True,
+    encode_strings: bool = False,
+    encode_numbers: bool = False,
+    encoding_rounds: int = 1,
+    use_runtime: bool = False,
+    rename_builtins: bool = False,
+    filename: str = "<string>",
+) -> TransformOutput:
+    if not 1 <= encoding_rounds <= 3:
+        raise ValueError("encoding_rounds must be between 1 and 3")
+    try:
+        tree = ast.parse(source, filename=filename, type_comments=True)
+    except (SyntaxError, ValueError, TypeError) as exc:
+        raise ValueError(f"Unable to parse {filename}: {exc}") from exc
+
+    warnings: List[str] = []
+    mapping: Dict[str, Dict[str, str]] = {}
+    if rename_locals:
+        inspector = _SafetyInspector()
+        inspector.visit(tree)
+        if inspector.reasons:
+            warnings.append("Local renaming was skipped for safety because this file uses: "
+                            + ", ".join(inspector.reasons)
+                            + ". String and integer transformations can still run.")
+        else:
+            planner = _ScopePlanner(secrets.token_hex(3))
+            planner.visit(tree)
+            tree = _LocalRenamer(planner.scopes).visit(tree)
+            mapping.update(planner.mapping)
+
+    aliases: Dict[str, str] = {}
+    if rename_builtins:
+        aliases = _plan_builtin_aliases(tree)
+        if aliases:
+            tree = _BuiltinAliases(aliases).visit(tree)
+            mapping["<builtins>"] = dict(aliases)
+        else:
+            warnings.append("No built-in aliases were applied (no safe, unshadowed built-in references found).")
+
+    future_annotations = _has_future_annotations(tree)
+    runtime_alias = _unique_identifier(tree, "_sbrt") if use_runtime and (encode_numbers or (encode_strings and not future_annotations)) else None
+    helpers: List[str] = []
+    runtime_used = False
+
+    if encode_strings:
+        if future_annotations:
+            warnings.append("String encoding was skipped because 'from __future__ import annotations' is present.")
+        else:
+            protected = _docstring_nodes(tree) | _pattern_constant_nodes(tree) | _fstring_constant_nodes(tree)
+            encoder = _LiteralEncoder(
+                _unique_identifier(tree, "_sb_text"), "decode_text", protected,
+                encoding_rounds, runtime_alias, "text",
+            )
+            tree = encoder.visit(tree)
+            runtime_used = runtime_used or (encoder.used and runtime_alias is not None)
+            if encoder.used and runtime_alias is None:
+                helper = encoder.helper
+                helpers.append(
+                    f"def {helper}(data, keys, _bytes=bytes):\n"
+                    "    for key in reversed(keys):\n"
+                    "        data = _bytes((item ^ key for item in data))\n"
+                    "    return data.decode('utf-8', 'surrogatepass')\n"
+                )
+
+    if encode_numbers:
+        protected = _pattern_constant_nodes(tree)
+        if future_annotations:
+            protected |= _annotation_constant_nodes(tree)
+        encoder = _LiteralEncoder(
+            _unique_identifier(tree, "_sb_number"), "decode_int", protected,
+            encoding_rounds, runtime_alias, "number",
+        )
+        tree = encoder.visit(tree)
+        runtime_used = runtime_used or (encoder.used and runtime_alias is not None)
+        if encoder.used and runtime_alias is None:
+            helper = encoder.helper
+            helpers.append(
+                f"def {helper}(data, keys, _bytes=bytes, _int=int):\n"
+                "    for key in reversed(keys):\n"
+                "        data = _bytes((item ^ key for item in data))\n"
+                "    return _int.from_bytes(data, 'big')\n"
+            )
+
+    if helpers or runtime_used or aliases:
+        _insert_preamble(tree, helpers, runtime_alias if runtime_used else None, aliases)
+    ast.fix_missing_locations(tree)
+    try:
+        output = ast.unparse(tree).rstrip() + "\n"
+        compile(output, filename, "exec")
+    except (SyntaxError, ValueError, TypeError) as exc:
+        raise ValueError(f"Generated output failed validation for {filename}: {exc}") from exc
+    if source.startswith("#!"):
+        shebang = source.splitlines()[0]
+        if not output.startswith(shebang):
+            output = shebang + "\n" + output
+    return TransformOutput(output, mapping, tuple(warnings))
