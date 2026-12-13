@@ -10,7 +10,17 @@ PathLike = Union[str, Path]
 
 
 def build_native_runtime(output_dir: PathLike) -> Path:
-    """Compile the runtime decoder as a CPython extension (.pyd/.so)."""
+    """Compile the native XOR decoder extension (.pyd/.so)."""
+    return _build_extension(output_dir, "native_runtime.c", "_satanobf_runtime")
+
+
+def build_vm_runtime(output_dir: PathLike) -> Path:
+    """Compile the VM launcher extension (.pyd/.so) for this interpreter."""
+    return _build_extension(output_dir, "vm_runtime.c", "_satanobf_vm")
+
+
+def _build_extension(output_dir: PathLike, source_name: str, module_name: str) -> Path:
+    """Build a packaged C extension and return its platform-specific file."""
     try:
         from setuptools import Distribution, Extension
     except ImportError as exc:
@@ -18,14 +28,14 @@ def build_native_runtime(output_dir: PathLike) -> Path:
 
     destination = Path(output_dir).resolve()
     destination.mkdir(parents=True, exist_ok=True)
-    source = Path(__file__).with_name("native_runtime.c")
+    source = Path(__file__).with_name(source_name)
     if not source.is_file():
         raise FileNotFoundError(f"Native runtime C source is missing: {source}")
 
     with tempfile.TemporaryDirectory(prefix="satanobf-native-") as temp_dir:
         distribution = Distribution({
-            "name": "satanobf-native-runtime",
-            "ext_modules": [Extension("_satanobf_runtime", [str(source)])],
+            "name": f"satanobf-{module_name}",
+            "ext_modules": [Extension(module_name, [str(source)])],
         })
         command = distribution.get_command_obj("build_ext")
         command.build_lib = str(destination)
@@ -35,10 +45,10 @@ def build_native_runtime(output_dir: PathLike) -> Path:
 
     extension_suffix = sysconfig.get_config_var("EXT_SUFFIX")
     if extension_suffix:
-        expected = destination / f"_satanobf_runtime{extension_suffix}"
+        expected = destination / f"{module_name}{extension_suffix}"
         if expected.is_file():
             return expected
-    matches = sorted(destination.glob("_satanobf_runtime*"))
+    matches = sorted(destination.glob(f"{module_name}*"))
     extension_suffixes = (".pyd", ".so", ".dylib")
     matches = [path for path in matches if any(path.name.endswith(suffix) for suffix in extension_suffixes)]
     if not matches:
