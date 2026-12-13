@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.6] - 2026-12-14
+
+### Changed
+- Runtime-backed string and integer literals now use per-literal 256-bit seeds, BLAKE2s-derived byte masks, and XOR decoding.
+- Levels 4 and 5 perform two and three seed-derivation rounds respectively.
+- The generated Python runtime helper is AST-transformed before it is copied to the output directory.
+- The optional native extension now performs validated byte-wise XOR against a same-length mask.
+
+### Notes
+- The generated per-literal seed is stored in the output source; this is obfuscation, not cryptographic confidentiality.
+- The native extension remains a decoder primitive, not a Python VM or native compiler for user functions.
+
 ## [1.2.5] - 2026-12-13
 
 ### Added
