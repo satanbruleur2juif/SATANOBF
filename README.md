@@ -38,7 +38,7 @@ The VM payload uses a base-256 byte container: the generated loader stores integ
 
 The VM mode currently targets one `.py` file per invocation. It uses CPython's own VM, not a custom interpreter implementing all Python semantics. Marshalled code objects are Python-version-specific and can still be reverse-engineered by someone determined. The SHA-256 value is embedded in the loader, so this check detects accidental or unsophisticated payload changes; it is not a digital signature or a guarantee against a determined attacker.
 
-On Windows, building the native extension locally requires a compatible Microsoft C++ Build Tools installation. The resulting `.pyd` is tied to the Python version, architecture and platform used to build it. You can also download prebuilt runtime artifacts from the GitHub Actions workflow for supported Python versions.
+On Windows, building the native extension locally requires a compatible Microsoft C++ Build Tools installation. The resulting `.pyd` is tied to the Python version, architecture and platform used to build it. You can also download prebuilt runtime artifacts from the GitHub Actions workflow for supported Python versions. Extract the matching `_satanobf_vm...` file into the output directory before running VM mode; SATANOBF reuses it when its ABI matches the active interpreter, so no local C compiler is needed.
 
 To build runtime modules explicitly:
 
