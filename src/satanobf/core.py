@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple, Union
 
 from .exceptions import InputPathError, OutputValidationError, SourceParseError
-from .transform import transform_source
+from .transform_v125 import transform_source
 
 PathLike = Union[str, os.PathLike[str]]
 IGNORED_DIRS = {
@@ -26,6 +26,8 @@ class ObfuscationOptions:
     encode_strings: bool = False
     encode_numbers: bool = False
     encoding_rounds: int = 1
+    use_runtime: bool = False
+    rename_builtins: bool = False
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,8 @@ def obfuscate_source(source: str, *, options: Optional[ObfuscationOptions] = Non
             encode_strings=selected.encode_strings,
             encode_numbers=selected.encode_numbers,
             encoding_rounds=selected.encoding_rounds,
+            use_runtime=selected.use_runtime,
+            rename_builtins=selected.rename_builtins,
             filename=filename,
         )
     except ValueError as exc:
