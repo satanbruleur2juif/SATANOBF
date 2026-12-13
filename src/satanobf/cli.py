@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from . import __version__
-from .core import ObfuscationOptions, obfuscate_file, obfuscate_project, write_mapping, copy_project_data
+from .core import ObfuscationOptions, obfuscate_file, obfuscate_project, obfuscate_source, write_mapping, copy_project_data
 from .exceptions import SatanObfError
 from .native import build_native_runtime
 
@@ -77,7 +77,20 @@ def _copy_runtime_helper(output_dir: Path) -> Path:
     source = Path(__file__).with_name("runtime.py")
     destination = output_dir / "satanobf_runtime.py"
     output_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
+    runtime_code = source.read_text(encoding="utf-8")
+    protected = obfuscate_source(
+        runtime_code,
+        options=ObfuscationOptions(
+            rename_locals=True,
+            encode_strings=True,
+            encode_numbers=True,
+            encoding_rounds=3,
+            use_runtime=False,
+            rename_builtins=False,
+        ),
+        filename=str(source),
+    )
+    destination.write_text(protected.code, encoding="utf-8")
     return destination
 
 
