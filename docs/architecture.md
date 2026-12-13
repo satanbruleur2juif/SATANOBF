@@ -8,56 +8,51 @@ Python source
     v
 AST parsing and syntax validation
     |
-    +--> scope-safety inspection
+    +--> scope-safety inspection and local-name planning
     |
-    +--> conservative function-local renaming
+    +--> optional safe built-in aliasing
     |
-    +--> optional runtime XOR string encoding
-    |
-    +--> optional runtime XOR integer encoding
+    +--> optional string and integer literal encoding
     |
     v
-AST source generation
+AST source generation and compile() validation
     |
-    v
-compile() validation
+    +--> generated module imports satanobf_runtime
     |
+    +--> portable runtime facade decodes values
+    |
+    +--> optional CPython C extension accelerates XOR decoding
     v
-output .py file(s), optional .pyc, optional private mapping
+output source + runtime facade + optional native extension
 ~~~
 
-## Transformation levels
+## Levels
 
-| Level | Enabled passes |
+| Level | Passes |
 |---|---|
 | 1 | Conservative function-local renaming |
-| 2 | Level 1 + string literal encoding |
-| 3 | Level 2 + integer literal encoding |
-| 4 | Level 3 + two XOR rounds per encoded literal |
-| 5 | Level 3 + three XOR rounds per encoded literal |
+| 2 | Level 1 + runtime XOR string encoding |
+| 3 | Level 2 + runtime XOR integer encoding |
+| 4 | Level 3 + two XOR rounds and built-in aliases |
+| 5 | Level 3 + three XOR rounds and built-in aliases |
 
-Repeated XOR rounds are layered representations, not cryptographic encryption. The decoding helpers and key values are present in the generated Python source.
+## Runtime boundary
 
-## AST instead of text replacement
+Generated scripts import a companion satanobf_runtime.py. That facade tries to import _satanobf_runtime, a native CPython extension. If the extension is absent or not compatible with the current interpreter, the runtime uses its Python implementation instead. The native extension is deliberately small: it provides an XOR byte decoder, not a Python VM or an anti-analysis subsystem.
 
-Identifier and literal changes are based on Python syntax nodes. This avoids replacing text inside comments, unrelated attribute names, and protected syntax such as docstrings, f-string text fragments, and structural pattern constants.
+The CLI can compile this extension for the active interpreter with --runtime native or satanobf build-runtime. On Windows the result is a .pyd; on Linux and macOS it is a .so. Native extensions are tied to the Python ABI, operating system, and CPU architecture. A separately built extension is needed for each supported target.
 
-## Conservative scope handling
+## AST and scope safety
 
-Function-local renaming can interact with reflection, closures, class bodies, comprehensions, and other language features. SATANOBF disables local renaming for a file when the current scope model cannot prove that rewriting is safe. The string and integer passes remain independently available.
+Identifier and literal changes use Python syntax nodes rather than text replacement. The local-name pass is conservative and can be disabled for files containing constructs that the current scope model cannot prove safe.
 
-## Standard source output
+Built-in aliasing uses a whole-module binding scan. A built-in is only aliased when it is referenced and no binding with that name appears in the module. This conservative policy avoids changing a local variable or imported symbol that happens to share a built-in's name. Attribute names, comments, string contents, and keyword labels are left alone.
 
-The result remains ordinary .py source. Runtime helpers are included only when their corresponding transformations are used. SATANOBF itself is not required at runtime. The optional .pyc output is ordinary version-specific Python bytecode and is not a secure container.
+## Limitations
 
-## Private mappings
-
-A mapping file can help developers diagnose transformed code, but it contains original names. Treat it as sensitive build metadata and store it separately from distributed artifacts.
-
-## Current limitations
-
-- Public APIs, parameters, class names, imported names, global names, and attributes are not renamed.
+- Public APIs, parameters, class attributes, imports, and general module globals are not renamed.
+- Local renaming is skipped for dynamic scope access, lambdas, comprehensions, assignment expressions, pattern matching, nonlocal, frame introspection, and nested classes.
+- String and integer encoding is reversible at runtime; it is not cryptographic encryption.
+- The native runtime only accelerates decoding. It does not virtualize arbitrary Python functions or encrypt all code objects.
+- The optional .pyc output is ordinary version-specific Python bytecode.
 - Comments and formatting are not preserved because source is regenerated from the AST.
-- Local renaming is intentionally skipped for files containing constructs the current scope model does not safely support, including lambdas, comprehensions, assignment expressions, pattern matching, nonlocal, dynamic scope access, frame introspection, and nested classes.
-- Literal encoding preserves runtime values but does not hide the decoding mechanism from a determined analyst.
-- A custom virtual-machine runtime is not included. General Python virtualization requires a separate compiler and compatibility effort.
