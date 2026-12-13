@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import py_compile
 import shutil
@@ -133,6 +134,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
     if not args.input.exists():
         raise SatanObfError(f"Input does not exist: {args.input}")
     selected = _selected_options(args)
+    vm_runtime_file: Optional[Path] = None
     if args.input.is_file():
         if args.output.exists() and args.output.is_dir():
             destination = args.output / args.input.name
@@ -153,8 +155,13 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                 anti_tamper=args.anti_tamper,
             )
             destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_text(render_vm_loader(payload), encoding="utf-8")
-            print(f"Created VM loader: {destination}")
+            vm_runtime_file = build_vm_runtime(output_root)
+            runtime_sha256 = hashlib.sha256(vm_runtime_file.read_bytes()).hexdigest()
+            destination.write_text(
+                render_vm_loader(payload, vm_runtime_file.name, runtime_sha256),
+                encoding="utf-8",
+            )
+            print(f"Created VM bootstrap: {destination}")
         else:
             result = obfuscate_file(args.input, destination, options=selected)
             print(f"Created: {destination}")
@@ -179,10 +186,11 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
         raise SatanObfError(f"Unsupported input: {args.input}")
 
     if args.runtime == "vm":
-        vm_file = build_vm_runtime(output_root)
-        print(f"Native VM runtime: {vm_file}")
-        if args.anti_tamper:
-            print("Integrity check: SHA-256 enabled (tamper-evidence, not a cryptographic signature).")
+        if vm_runtime_file is None:
+            raise RuntimeError("VM runtime was not built.")
+        print(f"Native VM runtime: {vm_runtime_file}")
+        print("Integrity checks: runtime SHA-256 + payload BLAKE2s tag and SHA-256 digest.")
+        print("Note: client-side integrity checks deter casual changes; they are not a publisher signature.")
     elif args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers)):
         runtime_file = _copy_runtime_helper(output_root)
         print(f"Runtime: {runtime_file}")
@@ -225,7 +233,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("Runtime: python/native literal decoder, or vm mode with a CPython-VM launcher compiled as .pyd on Windows.")
             print("Built-in aliasing is conservative and skips names shadowed anywhere in the module.")
             return 0
-    except (SatanObfError, OSError, RuntimeError, py_compile.PyCompileError) as exc:
+    except (SatanObfError, OSError, RuntimeError, ValueError, py_compile.PyCompileError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     return 0

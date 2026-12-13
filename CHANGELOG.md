@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.3.1] - 2026-12-14
+
+### Security and runtime hardening
+- Replaced the separate payload/seed/digest arguments with a versioned binary bootstrap container and a single `__satanobf__(__name__, __file__, blob)` native entrypoint.
+- Added nonce-separated, domain-separated BLAKE2s stream derivation with a per-payload random seed and a 64-bit block counter.
+- Added keyed BLAKE2s payload-integrity tags and a SHA-256 digest of the unpacked marshalled code object.
+- The generated loader verifies the exact companion native-runtime file against its build-time SHA-256 before loading it.
+- VM runtime reuse now requires a matching SHA-256 sidecar; unverified existing binaries are rebuilt from packaged C source instead of silently trusted.
+- Bounded compressed input and decompressed output sizes; reject truncated streams, trailing bytes, unsupported flags, invalid headers, and malformed payloads.
+- Compile VM payloads with a neutral `<satanobf>` filename to avoid embedding the machine's original source path.
+
+### Build and CI
+- Added runtime checksum sidecars to Windows runtime artifacts and published a `SHA256SUMS.txt` manifest with each GitHub Release.
+- Pinned GitHub Actions dependencies to full commit SHAs and upgraded the release action to v3.
+- Added regression coverage for bootstrap execution, payload tampering, runtime-file tampering, checksum sidecars, and non-XOR/non-compressed mode.
+
+### Limitations
+- The key material and verification data are distributed with the client-side payload. This is stronger packaging and tamper evidence, not cryptographic secrecy or a signature that an attacker cannot replace.
+- The VM mode still executes marshalled code objects using CPython's VM and remains specific to the target CPython version and platform.
+- The native runtime is not a custom Python interpreter and does not make distributed Python code impossible to recover.
+
 ## [1.3.0] - 2026-12-14
 
 ### Added
@@ -22,7 +43,7 @@
 - Runtime-backed string and integer literals now use per-literal 256-bit seeds, BLAKE2s-derived byte masks, and XOR decoding.
 - Levels 4 and 5 perform two and three seed-derivation rounds respectively.
 - The generated Python runtime helper is AST-transformed before it is copied to the output directory.
-- The optional native extension now performs validated byte-wise XOR against a same-length mask.
+- The optional native extension now performs validated byte-wise XOR against a same-length derived mask.
 
 ### Notes
 - The generated per-literal seed is stored in the output source; this is obfuscation, not cryptographic confidentiality.
@@ -31,16 +52,16 @@
 ## [1.2.5] - 2026-12-13
 
 ### Added
-- Small runtime facade copied alongside generated scripts.
-- Optional C extension _satanobf_runtime, compiled as .pyd on Windows and .so on Linux/macOS.
-- --runtime python|native|none option and build-runtime command.
+- Small runtime facade copied alongside obfuscated scripts.
+- Optional C extension `_satanobf_runtime`, compiled as .pyd on Windows and .so on Linux/macOS.
+- `--runtime python|native|none` option and `build-runtime` command.
 - Conservative built-in aliasing at levels 4 and 5 (print may become v1, len may become v2).
 - Built-in alias collision and shadow checks.
 - Native runtime build workflow for Windows Python versions.
 
 ### Changed
 - String and integer literal transformations can call the separate runtime instead of embedding decoder helpers in every source file.
-- Native decoder has a portable Python fallback.
+- The portable runtime has a Python fallback.
 - Runtime files and C source are included in source and wheel distributions.
 
 ### Compatibility and limitations
@@ -48,4 +69,3 @@
 - The extension accelerates literal decoding; it is not a full Python bytecode virtual machine.
 - Built-in aliases are skipped for names that are shadowed anywhere in the source module.
 - The .pyc output remains ordinary Python bytecode.
-- 25 automated tests passed on the development interpreter, including a native extension compilation test.

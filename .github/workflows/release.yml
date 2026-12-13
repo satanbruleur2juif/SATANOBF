@@ -10,7 +10,7 @@ on:
       - ".github/workflows/release.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   prepare:
@@ -73,7 +73,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Git SHA-256 fetch failed" }
           git checkout -B release-build FETCH_HEAD
           if ($LASTEXITCODE -ne 0) { throw "Git checkout failed" }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "${{ matrix.python-version }}"
       - name: Verify tag matches package version
@@ -89,11 +89,12 @@ jobs:
         run: python -m pytest
       - name: Build native runtimes
         run: python -m satanobf build-runtime --kind both --output runtime-dist
-      - name: Upload native runtimes
-        uses: actions/upload-artifact@v4
+      - name: Upload native runtimes and checksum sidecars
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: satanobf-runtime-windows-py${{ matrix.python-version }}
           path: runtime-dist/*
+          if-no-files-found: error
 
   publish:
     needs:
@@ -101,28 +102,35 @@ jobs:
       - build-windows-runtimes
     if: needs.prepare.outputs.should_release == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download all Windows runtime builds
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: satanobf-runtime-windows-py*
           path: release-assets
-      - name: Collect native extensions
+          merge-multiple: true
+      - name: Collect native extensions and write checksums
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-files
-          find release-assets -type f -name '*.pyd' -exec cp {} release-files/ \;
+          find release-assets -type f \( -name '*.pyd' -o -name '*.pyd.sha256' \) -exec cp {} release-files/ \;
           test -n "$(find release-files -type f -name '*.pyd' -print -quit)"
+          (cd release-files && sha256sum ./*.pyd > SHA256SUMS.txt)
           ls -lah release-files
       - name: Create GitHub Release with runtime binaries
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           tag_name: v${{ needs.prepare.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: SATANOBF v${{ needs.prepare.outputs.version }}
           generate_release_notes: true
-          files: release-files/*.pyd
+          files: |
+            release-files/*.pyd
+            release-files/*.pyd.sha256
+            release-files/SHA256SUMS.txt
           fail_on_unmatched_files: true
           make_latest: true
         env:

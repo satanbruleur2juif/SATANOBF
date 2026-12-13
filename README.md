@@ -1,4 +1,4 @@
-# SATANOBF 1.3.0
+# SATANOBF 1.3.1
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
 
@@ -20,33 +20,33 @@ This keeps the output as Python source and ships `satanobf_runtime.py` plus the 
 satanobf obfuscate .\main.py --level 5 --runtime python -o .\dist
 ~~~
 
-## Native VM mode
+## Native VM bootstrap
 
-VM mode keeps the output file as `.py`. The output is a small Python loader containing a byte-oriented payload; the companion `_satanobf_vm...` extension verifies, decodes, unpacks and hands the marshalled code object to CPython's native virtual machine.
+VM mode keeps the output file as `.py`. The loader uses a compact bootstrap pattern inspired by native-runtime protectors: it checks the exact companion runtime and then makes one call to `__satanobf__(__name__, __file__, blob)`.
 
 ~~~powershell
-satanobf obfuscate .\SATANMAGIC.py --level 5 --runtime vm --xor --pack zlib --anti-tamper -o .\dist
+satanobf obfuscate .\main.py --level 5 --runtime vm --xor --pack zlib --anti-tamper -o .\dist
 ~~~
 
 Expected output:
 
-- `dist\SATANMAGIC.py` — Python loader, not an EXE or a renamed `.pyd`.
+- `dist\main.py` — Python bootstrap with a binary byte-array payload.
 - `dist\_satanobf_vm.cp314-win_amd64.pyd` — native runtime for the active Python 3.14 x64 installation (the exact filename varies).
-- No separate Python runtime helper is required in VM mode.
+- `dist\_satanobf_vm.cp314-win_amd64.pyd.sha256` — checksum sidecar for runtime reuse.
 
-The VM payload uses a base-256 byte container: the generated loader stores integer byte values from 0 to 255, not Base64 text. `--xor` enables a per-build BLAKE2s-derived XOR stream. `--no-xor` disables it. `--pack zlib` compresses the marshalled code object before masking; `--pack none` disables compression. `--anti-tamper` embeds and checks a SHA-256 digest; `--no-anti-tamper` disables that integrity check.
+The bootstrap stores a versioned binary container with a magic value, flags, a random nonce, per-payload seed, integrity metadata, and the packed payload. It does not use Base64. The XOR stream uses domain-separated BLAKE2s derivation, a nonce, and a 64-bit block counter. Zlib compression happens before the XOR transform.
 
-The VM mode currently targets one `.py` file per invocation. It uses CPython's own VM, not a custom interpreter implementing all Python semantics. Marshalled code objects are Python-version-specific and can still be reverse-engineered by someone determined. The SHA-256 value is embedded in the loader, so this check detects accidental or unsophisticated payload changes; it is not a digital signature or a guarantee against a determined attacker.
+The runtime enforces a 64 MiB packed-payload limit and a 128 MiB unpacked-payload limit. It rejects malformed headers, unsupported flags, truncated compressed streams, trailing compressed data, invalid integrity tags, and mismatched SHA-256 digests. The generated bootstrap also hashes the exact adjacent .pyd before loading it. If a previously present runtime has no valid sidecar, SATANOBF does not silently reuse it: it rebuilds the extension from packaged C source. On Windows this needs compatible Microsoft C++ Build Tools.
 
-On Windows, building the native extension locally requires a compatible Microsoft C++ Build Tools installation. The resulting `.pyd` is tied to the Python version, architecture and platform used to build it. You can also download prebuilt runtime artifacts from the GitHub Actions workflow for supported Python versions. Extract the matching `_satanobf_vm...` file into the output directory before running VM mode; SATANOBF reuses it when its ABI matches the active interpreter, so no local C compiler is needed.
-
-To build runtime modules explicitly:
+You can download the `.pyd` and matching `.pyd.sha256` assets from the GitHub Release. Keep them together and extract both beside the generated loader before running it.
 
 ~~~powershell
 satanobf build-runtime --kind vm -o .\runtime
 satanobf build-runtime --kind native -o .\runtime
 satanobf build-runtime --kind both -o .\runtime
 ~~~
+
+The binary format is experimental and tied to CPython's `marshal` format. The extension delegates the code object to CPython's own VM; it is not a new Python interpreter. The seed and integrity metadata ship in the loader, so a determined analyst can recover the payload and recompute local checks. The SHA-256 values and BLAKE2s tag provide integrity/tamper evidence against accidental or unsophisticated changes, not a cryptographic guarantee against an attacker who can modify both the loader and runtime.
 
 ## Levels
 
@@ -80,7 +80,7 @@ python -m pip install -e ".[dev]"
 python -m pytest
 ~~~
 
-The tests cover AST transformations, runtime decoding, native extension builds, VM payload execution and integrity-check failures.
+The tests cover AST transformations, runtime decoding, native extension builds, VM payload execution, integrity failures, runtime-file verification, and checksum sidecars.
 
 ## Limitations and responsible use
 
