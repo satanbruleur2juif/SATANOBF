@@ -10,6 +10,9 @@ on:
       - "src/satanobf/runtime.py"
       - ".github/workflows/native-runtime.yml"
 
+permissions:
+  contents: read
+
 jobs:
   windows-runtime:
     runs-on: windows-latest
@@ -18,9 +21,20 @@ jobs:
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Checkout SHA-256 Git repository
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          git init --object-format=sha256
+          if ($LASTEXITCODE -ne 0) { throw "Git SHA-256 init failed" }
+          git remote add origin "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git"
+          $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:GITHUB_TOKEN"))
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin main
+          if ($LASTEXITCODE -ne 0) { throw "Git SHA-256 fetch failed" }
+          git checkout -B main FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw "Git checkout failed" }
       - uses: actions/setup-python@v5
         with:
           python-version: "${{ matrix.python-version }}"
