@@ -57,6 +57,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     runtime = subs.add_parser("build-runtime", help="Compile the native runtime extension for this Python/platform.")
     runtime.add_argument("-o", "--output", type=Path, default=Path("dist"), help="Output directory (default: dist).")
+    runtime.add_argument("--kind", choices=("native", "vm", "both"), default="native",
+                         help="Build the literal decoder, the CPython-VM launcher, or both.")
 
     check = subs.add_parser("check", help="Syntax-check Python files without modifying them.")
     check.add_argument("input", type=Path)
@@ -206,9 +208,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "obfuscate":
             return _run_obfuscate(args)
         if args.command == "build-runtime":
-            _copy_runtime_helper(args.output)
-            path = build_native_runtime(args.output)
-            print(f"Built native runtime: {path}")
+            if args.kind in {"native", "both"}:
+                _copy_runtime_helper(args.output)
+                path = build_native_runtime(args.output)
+                print(f"Built native decoder: {path}")
+            if args.kind in {"vm", "both"}:
+                vm_path = build_vm_runtime(args.output)
+                print(f"Built native CPython-VM launcher: {vm_path}")
             return 0
         if args.command == "check":
             return _check(args.input)
