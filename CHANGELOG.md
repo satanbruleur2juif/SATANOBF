@@ -1,24 +1,23 @@
 # Changelog
 
-## [1.1.0] - 2026-12-13
+## [1.2.5] - 2026-12-13
 
 ### Added
-- Five selectable obfuscation levels (--level 1 through --level 5).
-- Runtime XOR encoding for string literals at level 2 and above.
-- Runtime XOR decoding of integer literals at level 3 and above.
-- Two- and three-round encoding presets for levels 4 and 5.
-- Optional ordinary .pyc compilation with --pyc.
-- Expanded CLI information and output reporting.
-- Regression tests for every new transformation family.
+- Small runtime facade copied alongside generated scripts.
+- Optional C extension _satanobf_runtime, compiled as .pyd on Windows and .so on Linux/macOS.
+- --runtime python|native|none option and build-runtime command.
+- Conservative built-in aliasing at levels 4 and 5 (print may become v1, len may become v2).
+- Built-in alias collision and shadow checks.
+- Native runtime build workflow for Windows Python versions.
 
 ### Changed
-- Default CLI level is now 3 so a normal invocation performs more than local-name renaming.
-- Warnings now state when local renaming is skipped for safety.
-- Integer encoding preserves annotation constants when future annotations are enabled.
-- The package public API continues to export copy_project_data.
+- String and integer literal transformations can call the separate runtime instead of embedding decoder helpers in every source file.
+- Native decoder has a portable Python fallback.
+- Runtime files and C source are included in source and wheel distributions.
 
-### Notes
-- .pyc is not a strong obfuscation or encryption format.
-- XOR rounds are not cryptographic encryption and the decoder remains visible.
-- A general-purpose custom Python VM runtime is not included.
-- 19 automated tests pass on the development interpreter.
+### Compatibility and limitations
+- Native .pyd files are interpreter-ABI and platform specific and must be built for the target Python installation.
+- The extension accelerates literal decoding; it is not a full Python bytecode virtual machine.
+- Built-in aliases are skipped for names that are shadowed anywhere in the source module.
+- The .pyc output remains ordinary Python bytecode.
+- 25 automated tests passed on the development interpreter, including a native extension compilation test.
