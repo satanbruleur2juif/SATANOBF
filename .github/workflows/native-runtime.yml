@@ -9,6 +9,7 @@ on:
       - "src/satanobf/native.py"
       - "src/satanobf/runtime.py"
       - ".github/workflows/native-runtime.yml"
+      - "tests/**"
 
 permissions:
   contents: read
