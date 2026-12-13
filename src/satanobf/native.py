@@ -15,8 +15,15 @@ def build_native_runtime(output_dir: PathLike) -> Path:
 
 
 def build_vm_runtime(output_dir: PathLike) -> Path:
-    """Compile the VM launcher extension (.pyd/.so) for this interpreter."""
-    return _build_extension(output_dir, "vm_runtime.c", "_satanobf_vm")
+    """Reuse a matching prebuilt VM extension, or compile it for this interpreter."""
+    destination = Path(output_dir).resolve()
+    destination.mkdir(parents=True, exist_ok=True)
+    extension_suffix = sysconfig.get_config_var("EXT_SUFFIX")
+    if extension_suffix:
+        existing = destination / f"_satanobf_vm{extension_suffix}"
+        if existing.is_file():
+            return existing
+    return _build_extension(destination, "vm_runtime.c", "_satanobf_vm")
 
 
 def _build_extension(output_dir: PathLike, source_name: str, module_name: str) -> Path:
