@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import os
 import py_compile
+import shutil
 import sys
 import tokenize
 from pathlib import Path
@@ -12,20 +13,21 @@ from typing import Optional, Sequence
 from . import __version__
 from .core import ObfuscationOptions, obfuscate_file, obfuscate_project, write_mapping, copy_project_data
 from .exceptions import SatanObfError
+from .native import build_native_runtime
 
 LEVELS = {
-    1: (False, False, 1),  # local renaming only
-    2: (True, False, 1),   # + XOR strings
-    3: (True, True, 1),    # + XOR integer literals
-    4: (True, True, 2),    # two XOR rounds
-    5: (True, True, 3),    # three XOR rounds
+    1: (False, False, 1, False),
+    2: (True, False, 1, False),
+    3: (True, True, 1, False),
+    4: (True, True, 2, True),
+    5: (True, True, 3, True),
 }
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="satanobf",
-        description="AST-based Python source obfuscator.",
+        description="AST-based Python source obfuscator with an optional native runtime.",
         epilog="Obfuscation is not encryption. Keep a clean backup and test generated output.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -33,18 +35,21 @@ def _build_parser() -> argparse.ArgumentParser:
 
     obf = subs.add_parser("obfuscate", help="Obfuscate a .py file or a project directory.")
     obf.add_argument("input", type=Path, help="Input Python file or project directory.")
-    obf.add_argument("-o", "--output", type=Path, default=Path("dist"),
-                     help="Output .py file or directory (default: dist).")
-    obf.add_argument("-l", "--level", type=int, choices=range(1, 6), default=3,
-                     help="Obfuscation level 1-5 (default: 3).")
-    obf.add_argument("--no-rename-locals", action="store_true",
-                     help="Disable local variable renaming.")
+    obf.add_argument("-o", "--output", type=Path, default=Path("dist"), help="Output .py file or directory (default: dist).")
+    obf.add_argument("-l", "--level", type=int, choices=range(1, 6), default=3, help="Obfuscation level 1-5 (default: 3).")
+    obf.add_argument("--no-rename-locals", action="store_true", help="Disable local variable renaming.")
+    obf.add_argument("--rename-builtins", action="store_true", help="Alias unshadowed builtins to names such as v1 and v2.")
+    obf.add_argument("--no-rename-builtins", action="store_true", help="Disable builtin aliases, including at levels 4 and 5.")
     obf.add_argument("--strings", action="store_true", help="Force XOR string encoding on.")
     obf.add_argument("--numbers", action="store_true", help="Force integer encoding on.")
+    obf.add_argument("--runtime", choices=("python", "native", "none"), default="python",
+                     help="Ship the Python runtime or compile its decoder to a native extension (.pyd on Windows).")
+    obf.add_argument("--pyc", action="store_true", help="Also compile output to ordinary Python bytecode (.pyc).")
     obf.add_argument("--map-file", type=Path, help="Write the private reverse-name mapping JSON.")
     obf.add_argument("--copy-data", action="store_true", help="Copy non-Python data files (opt-in).")
-    obf.add_argument("--pyc", action="store_true",
-                     help="Also compile output to version-specific .pyc (not stronger security).")
+
+    runtime = subs.add_parser("build-runtime", help="Compile the native runtime extension for this Python/platform.")
+    runtime.add_argument("-o", "--output", type=Path, default=Path("dist"), help="Output directory (default: dist).")
 
     check = subs.add_parser("check", help="Syntax-check Python files without modifying them.")
     check.add_argument("input", type=Path)
@@ -53,13 +58,27 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _selected_options(args: argparse.Namespace) -> ObfuscationOptions:
-    strings, numbers, rounds = LEVELS[args.level]
+    strings, numbers, rounds, builtins = LEVELS[args.level]
+    if args.rename_builtins:
+        builtins = True
+    if args.no_rename_builtins:
+        builtins = False
     return ObfuscationOptions(
         rename_locals=not args.no_rename_locals,
         encode_strings=strings or args.strings,
         encode_numbers=numbers or args.numbers,
         encoding_rounds=rounds,
+        use_runtime=args.runtime != "none",
+        rename_builtins=builtins,
     )
+
+
+def _copy_runtime_helper(output_dir: Path) -> Path:
+    source = Path(__file__).with_name("runtime.py")
+    destination = output_dir / "satanobf_runtime.py"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+    return destination
 
 
 def _compile_pyc(source_file: Path) -> Path:
@@ -101,19 +120,28 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             destination = args.output / args.input.name
         result = obfuscate_file(args.input, destination, options=selected)
         results = {args.input.name: result}
+        output_root = destination.parent
         print(f"Created: {destination}")
         if args.pyc:
             print(f"Compiled: {_compile_pyc(destination)}")
     elif args.input.is_dir():
-        results = obfuscate_project(args.input, args.output, options=selected)
-        print(f"Created {len(results)} Python file(s) in: {args.output}")
+        output_root = args.output
+        results = obfuscate_project(args.input, output_root, options=selected)
+        print(f"Created {len(results)} Python file(s) in: {output_root}")
         if args.pyc:
             for relative in sorted(results):
-                print(f"Compiled: {_compile_pyc(args.output / relative)}")
+                print(f"Compiled: {_compile_pyc(output_root / relative)}")
         if args.copy_data:
-            print(f"Copied {copy_project_data(args.input, args.output)} non-Python data file(s).")
+            print(f"Copied {copy_project_data(args.input, output_root)} non-Python data file(s).")
     else:
         raise SatanObfError(f"Unsupported input: {args.input}")
+
+    if args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers)):
+        runtime_file = _copy_runtime_helper(output_root)
+        print(f"Runtime: {runtime_file}")
+        if args.runtime == "native":
+            native_file = build_native_runtime(output_root)
+            print(f"Native runtime: {native_file}")
 
     for filename, result in sorted(results.items()):
         for warning in result.warnings:
@@ -132,14 +160,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         if args.command == "obfuscate":
             return _run_obfuscate(args)
+        if args.command == "build-runtime":
+            _copy_runtime_helper(args.output)
+            path = build_native_runtime(args.output)
+            print(f"Built native runtime: {path}")
+            return 0
         if args.command == "check":
             return _check(args.input)
         if args.command == "info":
             print(f"SATANOBF {__version__}")
-            print("Levels: 1=local rename, 2=+XOR strings, 3=+XOR integers, 4=2 rounds, 5=3 rounds.")
-            print("Optional: --pyc creates ordinary Python bytecode in __pycache__.")
+            print("Levels: 1=rename locals, 2=+XOR strings, 3=+XOR integers, 4=+2 XOR rounds and builtin aliases, 5=+3 XOR rounds.")
+            print("Runtime: portable Python facade; optional native decoder compiled as .pyd on Windows.")
+            print("Built-in aliasing is conservative and skips names shadowed anywhere in the module.")
             return 0
-    except (SatanObfError, OSError, py_compile.PyCompileError) as exc:
+    except (SatanObfError, OSError, RuntimeError, py_compile.PyCompileError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     return 0
