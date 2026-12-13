@@ -81,9 +81,9 @@ def test_cli_copies_python_runtime_for_obfuscated_output(tmp_path: Path, monkeyp
 
 def test_builtin_alias_avoids_imported_v1_name():
     source = (
-        "import math as v1\\n"
-        "VALUE = print('safe')\\n"
-        "ROOT = v1.sqrt(9)\\n"
+        "import math as v1\n"
+        "VALUE = print('safe')\n"
+        "ROOT = v1.sqrt(9)\n"
     )
     result = obfuscate_source(source, options=ObfuscationOptions(rename_builtins=True))
     assert "v1 =" not in result.code
