@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import runpy
+from hashlib import blake2s
 from pathlib import Path
 
 from satanobf import ObfuscationOptions, obfuscate_source
@@ -50,19 +51,23 @@ def test_builtin_shadowing_is_not_renamed():
 def test_runtime_python_fallback_decodes_values():
     from satanobf.runtime import decode_int, decode_text, native_available
 
+    def encode(raw: bytes, seed: bytes) -> bytes:
+        mask = bytearray()
+        counter = 0
+        while len(mask) < len(raw):
+            mask.extend(blake2s(counter.to_bytes(8, "big"), key=seed, digest_size=32).digest())
+            counter += 1
+        return bytes(value ^ mask[index] for index, value in enumerate(raw))
+
+    seed = bytes(range(32))
     text = "runtime works"
-    keys = (13, 74, 129)
-    encoded_text = text.encode("utf-8")
-    for key in keys:
-        encoded_text = bytes(value ^ key for value in encoded_text)
-    assert decode_text(encoded_text, keys) == text
+    encoded_text = encode(text.encode("utf-8"), seed)
+    assert decode_text(encoded_text, seed) == text
 
     number = 987654
     raw = number.to_bytes((number.bit_length() + 7) // 8, "big")
-    encoded_number = raw
-    for key in keys:
-        encoded_number = bytes(value ^ key for value in encoded_number)
-    assert decode_int(encoded_number, keys) == number
+    encoded_number = encode(raw, seed)
+    assert decode_int(encoded_number, seed) == number
     assert isinstance(native_available(), bool)
 
 
@@ -73,7 +78,10 @@ def test_cli_copies_python_runtime_for_obfuscated_output(tmp_path: Path, monkeyp
     assert main([
         "obfuscate", str(source), "--level", "5", "--runtime", "python", "-o", str(output)
     ]) == 0
-    assert (output / "satanobf_runtime.py").is_file()
+    runtime_output = output / "satanobf_runtime.py"
+    assert runtime_output.is_file()
+    original_runtime = Path(__file__).parents[1] / "src" / "satanobf" / "runtime.py"
+    assert runtime_output.read_text(encoding="utf-8") != original_runtime.read_text(encoding="utf-8")
     monkeypatch.syspath_prepend(str(output))
     namespace = runpy.run_path(str(output / "main.py"))
     assert namespace["VALUE"] == 123
