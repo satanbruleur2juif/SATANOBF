@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.3.0] - 2026-12-14
+
+### Added
+- Experimental `--runtime vm` output mode: keeps a .py loader and ships a native `_satanobf_vm` CPython-VM launcher as .pyd/.so.
+- Base-256 byte-array payload container; optional BLAKE2s-derived XOR masking and zlib packing.
+- Optional SHA-256 payload integrity check enabled by default in VM mode.
+- `build-runtime --kind native|vm|both` command.
+- Windows CI builds and uploads both native runtime extensions for Python 3.12, 3.13 and 3.14.
+
+### Compatibility and limitations
+- VM mode currently accepts one .py file per invocation.
+- The extension delegates marshalled code objects to CPython's own VM; it is not a custom Python interpreter.
+- Marshalled code objects are version-specific and can be reverse-engineered.
+- The embedded SHA-256 digest detects payload corruption but is not a digital signature against a determined attacker.
+- The .py output remains a Python loader; it is not converted into an EXE or a .pyd.
+
 ## [1.2.6] - 2026-12-14
 
 ### Changed
