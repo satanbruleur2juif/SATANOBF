@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import runpy
+from pathlib import Path
+
+from satanobf import ObfuscationOptions, obfuscate_source
+from satanobf.cli import main
+
+
+def test_runtime_module_and_builtin_aliases_preserve_behavior(monkeypatch, tmp_path: Path):
+    runtime_source = Path(__file__).parents[1] / "src" / "satanobf" / "runtime.py"
+    (tmp_path / "satanobf_runtime.py").write_text(
+        runtime_source.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    source = 'print("hello", 123)\nVALUE = len([1, 2, 3])\n'
+    result = obfuscate_source(
+        source,
+        options=ObfuscationOptions(
+            encode_strings=True,
+            encode_numbers=True,
+            encoding_rounds=3,
+            use_runtime=True,
+            rename_builtins=True,
+        ),
+    )
+    assert "print" not in result.code
+    assert "v1(" in result.code
+    assert result.mapping["<builtins>"]["print"] == "v1"
+    namespace = {}
+    exec(result.code, namespace)
+    assert namespace["VALUE"] == 3
+
+
+def test_builtin_shadowing_is_not_renamed():
+    source = (
+        "def local_print(value):\n"
+        "    print = lambda item: item\n"
+        "    return print(value)\n"
+        "VALUE = local_print('kept')\n"
+    )
+    result = obfuscate_source(source, options=ObfuscationOptions(rename_builtins=True))
+    namespace = {}
+    exec(result.code, namespace)
+    assert namespace["VALUE"] == "kept"
+    assert "print =" in result.code
+
+
+def test_runtime_python_fallback_decodes_values():
+    from satanobf.runtime import decode_int, decode_text, native_available
+
+    text = "runtime works"
+    keys = (13, 74, 129)
+    encoded_text = text.encode("utf-8")
+    for key in keys:
+        encoded_text = bytes(value ^ key for value in encoded_text)
+    assert decode_text(encoded_text, keys) == text
+
+    number = 987654
+    raw = number.to_bytes((number.bit_length() + 7) // 8, "big")
+    encoded_number = raw
+    for key in keys:
+        encoded_number = bytes(value ^ key for value in encoded_number)
+    assert decode_int(encoded_number, keys) == number
+    assert isinstance(native_available(), bool)
+
+
+def test_cli_copies_python_runtime_for_obfuscated_output(tmp_path: Path, monkeypatch):
+    source = tmp_path / "main.py"
+    output = tmp_path / "dist"
+    source.write_text("print('runtime copied')\nVALUE = 123\n", encoding="utf-8")
+    assert main([
+        "obfuscate", str(source), "--level", "5", "--runtime", "python", "-o", str(output)
+    ]) == 0
+    assert (output / "satanobf_runtime.py").is_file()
+    monkeypatch.syspath_prepend(str(output))
+    namespace = runpy.run_path(str(output / "main.py"))
+    assert namespace["VALUE"] == 123
