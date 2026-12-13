@@ -100,7 +100,8 @@ class _BuiltinAliases(ast.NodeTransformer):
 def _plan_builtin_aliases(tree: ast.Module) -> Dict[str, str]:
     scan = _Bindings()
     scan.visit(tree)
-    occupied = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    occupied = set(scan.bound)
+    occupied.update(node.id for node in ast.walk(tree) if isinstance(node, ast.Name))
     occupied.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
     occupied.update(
         node.name for node in ast.walk(tree)
