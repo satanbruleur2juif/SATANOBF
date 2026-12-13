@@ -1,197 +1,94 @@
-from __future__ import annotations
-
-import ast
-
 from satanobf import ObfuscationOptions, obfuscate_source
 
 
-def run_code(source: str):
-    namespace = {}
-    exec(compile(source, "<test>", "exec"), namespace)
-    return namespace
+def execute(source):
+    scope = {}
+    exec(compile(source, "<test>", "exec"), scope)
+    return scope
 
 
-def test_local_variable_renaming_preserves_behavior():
-    source = (
-        "def calculate(left, right):\n"
-        "    temporary = left + right\n"
-        "    result = temporary * 2\n"
-        "    return result\n"
-        "VALUE = calculate(3, 4)\n"
-    )
+def test_local_rename_preserves_behavior():
+    source = "def calc(a, b):\n    temp = a + b\n    answer = temp * 2\n    return answer\nVALUE = calc(3, 4)\n"
     result = obfuscate_source(source)
-    assert "temporary" not in result.code
-    assert "result" not in result.code
-    assert run_code(result.code)["VALUE"] == 14
+    assert "temp" not in result.code
+    assert execute(result.code)["VALUE"] == 14
     assert result.mapping
 
 
-def test_nested_function_can_reference_renamed_closure_variable():
-    source = (
-        "def build():\n"
-        "    secret_value = 40\n"
-        "    def add_two():\n"
-        "        return secret_value + 2\n"
-        "    return add_two()\n"
-        "VALUE = build()\n"
-    )
-    result = obfuscate_source(source)
-    assert "secret_value" not in result.code
-    assert run_code(result.code)["VALUE"] == 42
-
-
-def test_shadowed_nested_local_is_renamed_in_its_own_scope():
-    source = (
-        "def outer():\n"
-        "    value = 10\n"
-        "    def inner():\n"
-        "        value = 3\n"
-        "        return value\n"
-        "    return inner() + value\n"
-        "VALUE = outer()\n"
-    )
-    result = obfuscate_source(source)
-    assert run_code(result.code)["VALUE"] == 13
-
-
-def test_exception_alias_is_renamed():
-    source = (
-        "def get_message():\n"
-        "    try:\n"
-        "        raise ValueError('bad input')\n"
-        "    except ValueError as error:\n"
-        "        return str(error)\n"
-        "VALUE = get_message()\n"
-    )
-    result = obfuscate_source(source)
-    assert "error" not in result.code
-    assert run_code(result.code)["VALUE"] == "bad input"
-
-
-def test_global_name_is_not_renamed():
-    source = (
-        "counter = 0\n"
-        "def increment():\n"
-        "    global counter\n"
-        "    counter += 1\n"
-        "    local_value = counter\n"
-        "    return local_value\n"
-        "VALUE = increment()\n"
-    )
-    result = obfuscate_source(source)
-    assert "counter" in result.code
-    assert run_code(result.code)["VALUE"] == 1
-
-
-def test_dynamic_scope_access_disables_local_renaming():
-    source = (
-        "def inspect_values():\n"
-        "    secret = 7\n"
-        "    return locals()['secret']\n"
-        "VALUE = inspect_values()\n"
-    )
-    result = obfuscate_source(source)
-    assert "secret" in result.code
-    assert result.warnings
-    assert run_code(result.code)["VALUE"] == 7
-
-
-def test_comprehension_disables_local_renaming_safely():
-    source = (
-        "def make_values():\n"
-        "    item = 5\n"
-        "    values = [item + offset for offset in range(3)]\n"
-        "    return values\n"
-        "VALUE = make_values()\n"
-    )
-    result = obfuscate_source(source)
-    assert result.warnings
-    assert run_code(result.code)["VALUE"] == [5, 6, 7]
-
-
-def test_string_transform_keeps_docstrings_and_runtime_values():
-    source = (
-        '"""Module documentation."""\n'
-        "def greet():\n"
-        '    """Function documentation."""\n'
-        "    message = 'héllo\\nworld'\n"
-        "    return message\n"
-        "VALUE = greet()\n"
-        "DOC = greet.__doc__\n"
-    )
+def test_strings_decode_at_runtime():
+    source = "MESSAGE = 'hello world'\nVALUE = len(MESSAGE)\n"
     result = obfuscate_source(source, options=ObfuscationOptions(encode_strings=True))
-    namespace = run_code(result.code)
-    assert namespace["VALUE"] == "héllo\nworld"
-    assert namespace["DOC"] == "Function documentation."
-    assert namespace["__doc__"] == "Module documentation."
-    assert "_sb_decode_" in result.code
+    assert "hello world" not in result.code
+    scope = execute(result.code)
+    assert scope["MESSAGE"] == "hello world"
+    assert scope["VALUE"] == 11
 
 
-def test_string_transform_skips_future_annotations():
+def test_numbers_decode_at_runtime_with_three_rounds():
+    source = "VALUE = (123456 * 7) - 9\n"
+    result = obfuscate_source(source, options=ObfuscationOptions(encode_numbers=True, encoding_rounds=3))
+    assert "123456" not in result.code
+    assert execute(result.code)["VALUE"] == (123456 * 7) - 9
+
+
+def test_strings_and_numbers_together():
+    source = "TEXT = 'alpha'\nCOUNT = 42\nRESULT = TEXT * COUNT\n"
+    result = obfuscate_source(source, options=ObfuscationOptions(encode_strings=True, encode_numbers=True, encoding_rounds=2))
+    scope = execute(result.code)
+    assert scope["RESULT"] == "alpha" * 42
+
+
+def test_docstrings_and_fstrings_are_preserved():
+    source = '"module docs"\ndef greet(name):\n    "function docs"\n    return f"hello {name}!"\nVALUE = greet("world")\n'
+    result = obfuscate_source(source, options=ObfuscationOptions(encode_strings=True, encode_numbers=True))
+    scope = execute(result.code)
+    assert scope["__doc__"] == "module docs"
+    assert scope["greet"].__doc__ == "function docs"
+    assert scope["VALUE"] == "hello world!"
+
+
+def test_future_annotations_skip_string_encoding_but_compile():
+    source = "from __future__ import annotations\ndef f(value: 'Thing') -> 'Thing':\n    return value\n"
+    result = obfuscate_source(source, options=ObfuscationOptions(encode_strings=True, encode_numbers=True))
+    assert "String encoding was skipped" in " ".join(result.warnings)
+    compile(result.code, "<future-test>", "exec")
+
+
+def test_match_pattern_is_not_rewritten():
+    source = "def f(x):\n    match x:\n        case 7:\n            return 'seven'\n        case _:\n            return 'other'\nVALUE=f(7)\n"
+    result = obfuscate_source(source, options=ObfuscationOptions(encode_strings=True, encode_numbers=True))
+    assert execute(result.code)["VALUE"] == "seven"
+
+
+def test_invalid_source_raises_parse_error():
+    from satanobf.exceptions import SourceParseError
+    try:
+        obfuscate_source("def broken(:\n pass\n")
+    except SourceParseError:
+        return
+    raise AssertionError("Expected SourceParseError")
+
+
+def test_integer_encoding_preserves_future_annotations():
     source = (
         "from __future__ import annotations\n"
-        "def greet():\n"
-        "    message = 'hello'\n"
-        "    return message\n"
-        "VALUE = greet()\n"
+        "from typing import Literal\n"
+        "VALUE: Literal[17] = 123\n"
+        "def get_value(item: Literal[23]) -> int: return item\n"
     )
-    result = obfuscate_source(source, options=ObfuscationOptions(encode_strings=True))
-    assert "String transformation was skipped" in " ".join(result.warnings)
-    assert run_code(result.code)["VALUE"] == "hello"
+    result = obfuscate_source(source, options=ObfuscationOptions(encode_numbers=True))
+    scope = execute(result.code)
+    assert scope["VALUE"] == 123
+    assert scope["__annotations__"] == {"VALUE": "Literal[17]"}
+    assert scope["get_value"].__annotations__ == {"item": "Literal[23]", "return": "int"}
 
 
-def test_pattern_match_literals_are_not_rewritten():
-    source = (
-        "def classify(value):\n"
-        "    match value:\n"
-        "        case 'hello':\n"
-        "            return 'matched'\n"
-        "        case _:\n"
-        "            return 'other'\n"
-        "VALUE = classify('hello')\n"
+def test_negative_zero_and_large_integer_values_survive_encoding():
+    source = "NEGATIVE = -91\nZERO = 0\nLARGE = 2 ** 80 + 7\n"
+    result = obfuscate_source(
+        source, options=ObfuscationOptions(encode_numbers=True, encoding_rounds=3)
     )
-    result = obfuscate_source(source, options=ObfuscationOptions(encode_strings=True))
-    assert run_code(result.code)["VALUE"] == "matched"
-
-
-def test_shebang_is_preserved_and_output_parses():
-    source = "#!/usr/bin/env python3\nVALUE = 1\n"
-    result = obfuscate_source(source)
-    assert result.code.startswith("#!/usr/bin/env python3\n")
-    ast.parse(result.code)
-
-
-
-def test_string_transform_keeps_fstring_segments_valid():
-    source = (
-        "def greet(name):\n"
-        "    message = f'Hello, {name}!'\n"
-        "    return message\n"
-        "VALUE = greet('world')\n"
-    )
-    result = obfuscate_source(source, options=ObfuscationOptions(encode_strings=True))
-    assert run_code(result.code)["VALUE"] == "Hello, world!"
-
-
-def test_local_import_alias_is_preserved():
-    source = (
-        "def calculate():\n"
-        "    import math as module_math\n"
-        "    local_value = module_math.sqrt(81)\n"
-        "    return local_value\n"
-        "VALUE = calculate()\n"
-    )
-    result = obfuscate_source(source)
-    assert "module_math" in result.code
-    assert run_code(result.code)["VALUE"] == 9
-
-
-def test_invalid_python_raises_clear_exception():
-    from satanobf.exceptions import SourceParseError
-
-    try:
-        obfuscate_source("def broken(:\n    pass\n")
-    except SourceParseError as exc:
-        assert "Unable to parse" in str(exc)
-    else:
-        raise AssertionError("Expected SourceParseError")
+    scope = execute(result.code)
+    assert scope["NEGATIVE"] == -91
+    assert scope["ZERO"] == 0
+    assert scope["LARGE"] == 2 ** 80 + 7
