@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import secrets
 from typing import Dict, List, Optional, Set
 
@@ -132,6 +133,19 @@ def _alias_preamble(aliases: Dict[str, str]) -> List[ast.stmt]:
     return result
 
 
+def _blake2s_keystream(seed: bytes, length: int) -> bytes:
+    """Derive a deterministic byte mask from a per-literal 256-bit seed."""
+    output = bytearray()
+    counter = 0
+    while len(output) < length:
+        block = hashlib.blake2s(
+            counter.to_bytes(8, "big"), key=seed, digest_size=32
+        ).digest()
+        output.extend(block)
+        counter += 1
+    return bytes(output[:length])
+
+
 class _LiteralEncoder(ast.NodeTransformer):
     def __init__(self, helper: str, method: str, protected: Set[int], rounds: int,
                  runtime_alias: Optional[str], kind: str) -> None:
@@ -152,22 +166,33 @@ class _LiteralEncoder(ast.NodeTransformer):
         else:
             width = max(1, (node.value.bit_length() + 7) // 8)
             raw = node.value.to_bytes(width, "big", signed=False)
-        keys = [secrets.randbelow(254) + 1 for _ in range(self.rounds)]
-        encoded = raw
-        for key in keys:
-            encoded = bytes(value ^ key for value in encoded)
+
         if self.runtime_alias:
+            seed = secrets.token_bytes(32)
+            for round_index in range(self.rounds):
+                seed = hashlib.blake2s(
+                    seed + bytes((round_index,)), key=seed, digest_size=32
+                ).digest()
+            stream = _blake2s_keystream(seed, len(raw))
+            encoded = bytes(value ^ mask for value, mask in zip(raw, stream))
+            parameters = seed
             function: ast.expr = ast.Attribute(
                 value=ast.Name(id=self.runtime_alias, ctx=ast.Load()),
                 attr=self.method, ctx=ast.Load(),
             )
         else:
+            keys = [secrets.randbelow(254) + 1 for _ in range(self.rounds)]
+            encoded = raw
+            for key in keys:
+                encoded = bytes(value ^ key for value in encoded)
+            parameters = keys
             function = ast.Name(id=self.helper, ctx=ast.Load())
+
         call = ast.Call(
             func=function,
             args=[
                 ast.Tuple(elts=[ast.Constant(value=value) for value in encoded], ctx=ast.Load()),
-                ast.Tuple(elts=[ast.Constant(value=key) for key in keys], ctx=ast.Load()),
+                ast.Tuple(elts=[ast.Constant(value=value) for value in parameters], ctx=ast.Load()),
             ],
             keywords=[],
         )
