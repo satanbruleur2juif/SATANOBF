@@ -1,0 +1,35 @@
+name: Native runtime builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/satanobf/native_runtime.c"
+      - "src/satanobf/native.py"
+      - "src/satanobf/runtime.py"
+      - ".github/workflows/native-runtime.yml"
+
+jobs:
+  windows-runtime:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: \${{ matrix.python-version }}
+      - name: Install SATANOBF and test dependencies
+        run: python -m pip install ".[dev]"
+      - name: Run test suite
+        run: python -m pytest
+      - name: Build native runtime
+        run: python -m satanobf build-runtime --output runtime-dist
+      - name: Upload native runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: satanobf-runtime-windows-py\${{ matrix.python-version }}
+          path: runtime-dist/*
