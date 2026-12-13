@@ -1,35 +1,21 @@
-"""AST transformations used by SATANOBF.
+"""AST-based source transformations for SATANOBF.
 
-The transformer is deliberately conservative. It only renames statically
-identified function-local bindings. When dynamic scope features make that
-unsafe, local renaming is disabled for the whole source file.
+Only syntax-preserving transformations are enabled by default. Local renaming
+is conservatively skipped when dynamic scope or unsupported binding constructs
+are detected. XOR encoding is a readability barrier, not cryptographic security.
 """
-
 from __future__ import annotations
 
 import ast
 import secrets
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Set, Tuple
-
+from typing import Dict, List, Set, Tuple
 
 _DYNAMIC_SCOPE_CALLS = {"eval", "exec", "locals", "globals", "vars"}
-_UNSAFE_NODE_NAMES = (
-    "Lambda",
-    "ListComp",
-    "SetComp",
-    "DictComp",
-    "GeneratorExp",
-    "NamedExpr",
-    "Match",
-    "Nonlocal",
-)
 
 
 @dataclass
 class ScopeInfo:
-    """Static information about one function scope."""
-
     node: ast.AST
     qualified_name: str
     local_names: Set[str] = field(default_factory=set)
@@ -38,50 +24,50 @@ class ScopeInfo:
 
 
 class _SafetyInspector(ast.NodeVisitor):
-    """Detect constructs that make local-name rewriting unsafe."""
+    """Find syntax for which the local-name pass cannot prove safety."""
 
     def __init__(self) -> None:
         self.reasons: List[str] = []
         self.function_depth = 0
 
-    def _add(self, reason: str) -> None:
+    def add(self, reason: str) -> None:
         if reason not in self.reasons:
             self.reasons.append(reason)
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
-        self._add("lambda expressions")
+        self.add("lambda expressions")
         self.generic_visit(node)
 
     def visit_ListComp(self, node: ast.ListComp) -> None:
-        self._add("comprehensions")
+        self.add("comprehensions")
         self.generic_visit(node)
 
     def visit_SetComp(self, node: ast.SetComp) -> None:
-        self._add("comprehensions")
+        self.add("comprehensions")
         self.generic_visit(node)
 
     def visit_DictComp(self, node: ast.DictComp) -> None:
-        self._add("comprehensions")
+        self.add("comprehensions")
         self.generic_visit(node)
 
     def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
-        self._add("comprehensions")
+        self.add("comprehensions")
         self.generic_visit(node)
 
     def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
-        self._add("assignment expressions")
+        self.add("assignment expressions")
         self.generic_visit(node)
 
     def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
-        self._add("nonlocal declarations")
+        self.add("nonlocal declarations")
 
     def visit_Match(self, node: ast.AST) -> None:
-        self._add("structural pattern matching")
+        self.add("structural pattern matching")
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
         if isinstance(node.func, ast.Name) and node.func.id in _DYNAMIC_SCOPE_CALLS:
-            self._add(f"dynamic scope access ({node.func.id})")
+            self.add(f"dynamic scope access ({node.func.id})")
         self.generic_visit(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
@@ -89,7 +75,7 @@ class _SafetyInspector(ast.NodeVisitor):
             "_getframe", "currentframe", "f_locals", "f_globals",
             "co_varnames", "co_freevars", "co_cellvars",
         }:
-            self._add("frame or code-object introspection")
+            self.add("frame or code-object introspection")
         self.generic_visit(node)
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
@@ -104,12 +90,12 @@ class _SafetyInspector(ast.NodeVisitor):
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         if self.function_depth:
-            self._add("a class defined inside a function")
+            self.add("a class defined inside a function")
         self.generic_visit(node)
 
 
 class _BindingCollector(ast.NodeVisitor):
-    """Collect names bound directly in one function, excluding child scopes."""
+    """Collect bindings in one function, excluding nested scopes."""
 
     def __init__(self, root: ast.AST) -> None:
         self.root = root
@@ -149,16 +135,16 @@ class _BindingCollector(ast.NodeVisitor):
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
-            bound_name = alias.asname or alias.name.split(".", 1)[0]
-            self.locals.add(bound_name)
-            self.blocked.add(bound_name)
+            name = alias.asname or alias.name.split(".", 1)[0]
+            self.locals.add(name)
+            self.blocked.add(name)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         for alias in node.names:
             if alias.name != "*":
-                bound_name = alias.asname or alias.name
-                self.locals.add(bound_name)
-                self.blocked.add(bound_name)
+                name = alias.asname or alias.name
+                self.locals.add(name)
+                self.blocked.add(name)
 
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
         if node.name:
@@ -170,86 +156,66 @@ class _BindingCollector(ast.NodeVisitor):
 
 
 class _ScopePlanner(ast.NodeVisitor):
-    """Build per-function binding tables and stable mapping metadata."""
-
     def __init__(self, token: str) -> None:
         self.token = token
         self.scopes: Dict[int, ScopeInfo] = {}
         self.mapping: Dict[str, Dict[str, str]] = {}
-        self._function_names: List[str] = []
-        self._class_names: List[str] = []
-        self._counter = 0
-
-    def _qualified_name(self, name: str) -> str:
-        parts = [*self._class_names, *self._function_names, name]
-        return ".".join(part for part in parts if part)
+        self.function_names: List[str] = []
+        self.class_names: List[str] = []
+        self.counter = 0
 
     def _plan(self, node: ast.AST, name: str) -> None:
         collector = _BindingCollector(node)
         local_names, global_names, blocked_names = collector.collect()
-
-        arguments = getattr(node, "args", None)
-        if arguments is not None:
-            parameter_names: Set[str] = set()
-            parameter_names.update(arg.arg for arg in arguments.posonlyargs)
-            parameter_names.update(arg.arg for arg in arguments.args)
-            parameter_names.update(arg.arg for arg in arguments.kwonlyargs)
-            if arguments.vararg:
-                parameter_names.add(arguments.vararg.arg)
-            if arguments.kwarg:
-                parameter_names.add(arguments.kwarg.arg)
-        else:
-            parameter_names = set()
-
+        args = getattr(node, "args", None)
+        parameters: Set[str] = set()
+        if args is not None:
+            parameters.update(x.arg for x in args.posonlyargs)
+            parameters.update(x.arg for x in args.args)
+            parameters.update(x.arg for x in args.kwonlyargs)
+            if args.vararg:
+                parameters.add(args.vararg.arg)
+            if args.kwarg:
+                parameters.add(args.kwarg.arg)
         local_names.difference_update(global_names)
-        blocked = parameter_names | {"_", "__class__"}
+        reserved = parameters | {"_", "__class__"}
         renameable = sorted(
-            item for item in local_names
-            if item not in blocked and item not in blocked_names and not item.startswith("__")
+            x for x in local_names
+            if x not in reserved and x not in blocked_names and not x.startswith("__")
         )
-
-        qualified = f"{self._qualified_name(name)}@{getattr(node, 'lineno', 0)}"
+        parts = [*self.class_names, *self.function_names, name]
+        qualified = ".".join(parts) + f"@{getattr(node, 'lineno', 0)}"
         generated: Dict[str, str] = {}
         for original in renameable:
-            replacement = f"_sb_{self.token}_{self._counter:x}"
-            self._counter += 1
-            generated[original] = replacement
-
-        info = ScopeInfo(
-            node=node,
-            qualified_name=qualified,
-            local_names=local_names | parameter_names,
-            global_names=global_names,
-            mapping=generated,
-        )
+            generated[original] = f"_sb_{self.token}_{self.counter:x}"
+            self.counter += 1
+        info = ScopeInfo(node, qualified, local_names | parameters, global_names, generated)
         self.scopes[id(node)] = info
         if generated:
             self.mapping[qualified] = dict(generated)
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._plan(node, node.name)
-        self._function_names.append(node.name)
+        self.function_names.append(node.name)
         for statement in node.body:
             self.visit(statement)
-        self._function_names.pop()
+        self.function_names.pop()
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self._plan(node, node.name)
-        self._function_names.append(node.name)
+        self.function_names.append(node.name)
         for statement in node.body:
             self.visit(statement)
-        self._function_names.pop()
+        self.function_names.pop()
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        self._class_names.append(node.name)
+        self.class_names.append(node.name)
         for statement in node.body:
             self.visit(statement)
-        self._class_names.pop()
+        self.class_names.pop()
 
 
 class _LocalRenamer(ast.NodeTransformer):
-    """Rename local names while respecting nested function scopes."""
-
     def __init__(self, scopes: Dict[int, ScopeInfo]) -> None:
         self.scopes = scopes
         self.stack: List[ScopeInfo] = []
@@ -271,23 +237,20 @@ class _LocalRenamer(ast.NodeTransformer):
             node.type = self.visit(node.type)
         if node.name:
             node.name = self._resolve(node.name)
-        node.body = [self.visit(item) for item in node.body]
+        node.body = [self.visit(x) for x in node.body]
         return node
 
     def _visit_function(self, node: ast.AST) -> ast.AST:
-        # Defaults, decorators, and annotations execute in the enclosing scope.
-        node.decorator_list = [self.visit(item) for item in node.decorator_list]
+        node.decorator_list = [self.visit(x) for x in node.decorator_list]
         node.args = self.visit(node.args)
         if getattr(node, "returns", None) is not None:
             node.returns = self.visit(node.returns)
-
         scope = self.scopes.get(id(node))
         if scope is None:
-            node.body = [self.visit(item) for item in node.body]
+            node.body = [self.visit(x) for x in node.body]
             return node
-
         self.stack.append(scope)
-        node.body = [self.visit(item) for item in node.body]
+        node.body = [self.visit(x) for x in node.body]
         self.stack.pop()
         return node
 
@@ -298,95 +261,82 @@ class _LocalRenamer(ast.NodeTransformer):
         return self._visit_function(node)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> ast.AST:
-        node.decorator_list = [self.visit(item) for item in node.decorator_list]
-        node.bases = [self.visit(item) for item in node.bases]
-        node.keywords = [self.visit(item) for item in node.keywords]
-        # Class-body names are not function-local names. Nested methods are
-        # still visited and get their own independent function scopes.
-        node.body = [self.visit(item) for item in node.body]
+        node.decorator_list = [self.visit(x) for x in node.decorator_list]
+        node.bases = [self.visit(x) for x in node.bases]
+        node.keywords = [self.visit(x) for x in node.keywords]
+        node.body = [self.visit(x) for x in node.body]
         return node
 
 
 def _docstring_nodes(tree: ast.AST) -> Set[int]:
-    found: Set[int] = set()
-    docstring_scopes = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    protected: Set[int] = set()
+    scopes = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
     for node in ast.walk(tree):
-        if isinstance(node, docstring_scopes) and node.body:
+        if isinstance(node, scopes) and node.body:
             first = node.body[0]
-            if (
-                isinstance(first, ast.Expr)
-                and isinstance(first.value, ast.Constant)
-                and isinstance(first.value.value, str)
-            ):
-                found.add(id(first.value))
-    return found
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                if type(first.value.value) is str:
+                    protected.add(id(first.value))
+    return protected
 
 
 def _pattern_constant_nodes(tree: ast.AST) -> Set[int]:
-    found: Set[int] = set()
+    protected: Set[int] = set()
     match_type = getattr(ast, "Match", None)
-    if match_type is None:
-        return found
-    for node in ast.walk(tree):
-        if isinstance(node, match_type):
-            for case in node.cases:
-                for child in ast.walk(case.pattern):
-                    if isinstance(child, ast.Constant):
-                        found.add(id(child))
-    return found
+    if match_type is not None:
+        for node in ast.walk(tree):
+            if isinstance(node, match_type):
+                for case in node.cases:
+                    for child in ast.walk(case.pattern):
+                        if isinstance(child, ast.Constant):
+                            protected.add(id(child))
+    return protected
 
 
 def _fstring_constant_nodes(tree: ast.AST) -> Set[int]:
-    """Return literal text fragments that must remain constants inside f-strings."""
-    found: Set[int] = set()
+    protected: Set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr):
             for child in ast.walk(node):
                 if isinstance(child, ast.Constant) and type(child.value) is str:
-                    found.add(id(child))
-    return found
+                    protected.add(id(child))
+    return protected
+
+
+def _annotation_constant_nodes(tree: ast.AST) -> Set[int]:
+    """Find constants inside annotations, which future annotations stringify."""
+    protected: Set[int] = set()
+    roots: List[ast.AST] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign):
+            roots.append(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.returns is not None:
+                roots.append(node.returns)
+            arguments = [
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+            ]
+            if node.args.vararg is not None:
+                arguments.append(node.args.vararg)
+            if node.args.kwarg is not None:
+                arguments.append(node.args.kwarg)
+            roots.extend(arg.annotation for arg in arguments if arg.annotation is not None)
+    for root in roots:
+        for child in ast.walk(root):
+            if isinstance(child, ast.Constant):
+                protected.add(id(child))
+    return protected
 
 
 def _has_future_annotations(tree: ast.Module) -> bool:
-    for node in tree.body:
-        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
-            if any(alias.name == "annotations" for alias in node.names):
-                return True
-    return False
-
-
-class _StringEncoder(ast.NodeTransformer):
-    """Replace string literals with calls to a tiny XOR decoding helper."""
-
-    def __init__(self, helper_name: str, protected_ids: Set[int]) -> None:
-        self.helper_name = helper_name
-        self.protected_ids = protected_ids
-        self.used = False
-
-    def visit_Constant(self, node: ast.Constant) -> ast.AST:
-        if id(node) in self.protected_ids or type(node.value) is not str:
-            return node
-
-        try:
-            raw = node.value.encode("utf-8", "surrogatepass")
-        except UnicodeEncodeError:
-            return node
-
-        key = secrets.randbelow(254) + 1
-        encoded = tuple(byte ^ key for byte in raw)
-        call = ast.Call(
-            func=ast.Name(id=self.helper_name, ctx=ast.Load()),
-            args=[
-                ast.Tuple(
-                    elts=[ast.Constant(value=value) for value in encoded],
-                    ctx=ast.Load(),
-                ),
-                ast.Constant(value=key),
-            ],
-            keywords=[],
-        )
-        self.used = True
-        return ast.copy_location(call, node)
+    return any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == "__future__"
+        and any(alias.name == "annotations" for alias in node.names)
+        for node in tree.body
+    )
 
 
 def _unique_identifier(tree: ast.AST, prefix: str) -> str:
@@ -398,41 +348,87 @@ def _unique_identifier(tree: ast.AST, prefix: str) -> str:
             names.add(node.name)
         elif isinstance(node, ast.arg):
             names.add(node.arg)
-
     while True:
         candidate = f"{prefix}_{secrets.token_hex(4)}"
         if candidate not in names:
             return candidate
 
 
-def _insert_string_helper(tree: ast.Module, helper_name: str) -> None:
-    helper_source = (
-        f"def {helper_name}(data, key, _bytes=bytes):\n"
-        "    return _bytes((item ^ key for item in data)).decode("
-        "'utf-8', 'surrogatepass')\n"
-    )
-    helper_node = ast.parse(helper_source).body[0]
-    index = 0
+class _StringEncoder(ast.NodeTransformer):
+    def __init__(self, helper: str, protected: Set[int], rounds: int) -> None:
+        self.helper = helper
+        self.protected = protected
+        self.rounds = rounds
+        self.used = False
 
+    def visit_Constant(self, node: ast.Constant) -> ast.AST:
+        if id(node) in self.protected or type(node.value) is not str:
+            return node
+        raw = node.value.encode("utf-8", "surrogatepass")
+        keys = [secrets.randbelow(254) + 1 for _ in range(self.rounds)]
+        encoded = raw
+        for key in keys:
+            encoded = bytes(byte ^ key for byte in encoded)
+        call = ast.Call(
+            func=ast.Name(id=self.helper, ctx=ast.Load()),
+            args=[
+                ast.Tuple(elts=[ast.Constant(value=b) for b in encoded], ctx=ast.Load()),
+                ast.Tuple(elts=[ast.Constant(value=k) for k in keys], ctx=ast.Load()),
+            ],
+            keywords=[],
+        )
+        self.used = True
+        return ast.copy_location(call, node)
+
+
+class _IntegerEncoder(ast.NodeTransformer):
+    def __init__(self, helper: str, protected: Set[int], rounds: int) -> None:
+        self.helper = helper
+        self.protected = protected
+        self.rounds = rounds
+        self.used = False
+
+    def visit_Constant(self, node: ast.Constant) -> ast.AST:
+        if id(node) in self.protected or type(node.value) is not int:
+            return node
+        width = max(1, (node.value.bit_length() + 7) // 8)
+        raw = node.value.to_bytes(width, "big", signed=False)
+        keys = [secrets.randbelow(254) + 1 for _ in range(self.rounds)]
+        encoded = raw
+        for key in keys:
+            encoded = bytes(byte ^ key for byte in encoded)
+        call = ast.Call(
+            func=ast.Name(id=self.helper, ctx=ast.Load()),
+            args=[
+                ast.Tuple(elts=[ast.Constant(value=b) for b in encoded], ctx=ast.Load()),
+                ast.Tuple(elts=[ast.Constant(value=k) for k in keys], ctx=ast.Load()),
+            ],
+            keywords=[],
+        )
+        self.used = True
+        return ast.copy_location(call, node)
+
+
+def _insert_helpers(tree: ast.Module, helper_sources: List[str]) -> None:
+    nodes: List[ast.stmt] = []
+    for source in helper_sources:
+        nodes.extend(ast.parse(source).body)
+    index = 0
     if tree.body and isinstance(tree.body[0], ast.Expr):
         value = tree.body[0].value
-        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        if isinstance(value, ast.Constant) and type(value.value) is str:
             index = 1
-
     while index < len(tree.body):
         node = tree.body[index]
         if isinstance(node, ast.ImportFrom) and node.module == "__future__":
             index += 1
         else:
             break
-
-    tree.body.insert(index, helper_node)
+    tree.body[index:index] = nodes
 
 
 @dataclass(frozen=True)
 class TransformOutput:
-    """Internal transformation result."""
-
     code: str
     mapping: Dict[str, Dict[str, str]]
     warnings: Tuple[str, ...]
@@ -443,10 +439,12 @@ def transform_source(
     *,
     rename_locals: bool = True,
     encode_strings: bool = False,
+    encode_numbers: bool = False,
+    encoding_rounds: int = 1,
     filename: str = "<string>",
 ) -> TransformOutput:
-    """Transform one Python source string and validate the generated result."""
-
+    if not 1 <= encoding_rounds <= 3:
+        raise ValueError("encoding_rounds must be between 1 and 3")
     try:
         tree = ast.parse(source, filename=filename, type_comments=True)
     except (SyntaxError, ValueError, TypeError) as exc:
@@ -459,37 +457,53 @@ def transform_source(
         inspector = _SafetyInspector()
         inspector.visit(tree)
         if inspector.reasons:
-            reasons = ", ".join(inspector.reasons)
             warnings.append(
-                "Local renaming was disabled for this file because it contains "
-                f"scope-sensitive features: {reasons}."
+                "Local renaming was skipped for safety because this file uses: "
+                + ", ".join(inspector.reasons)
+                + ". String and integer transformations can still run."
             )
         else:
-            token = secrets.token_hex(3)
-            planner = _ScopePlanner(token)
+            planner = _ScopePlanner(secrets.token_hex(3))
             planner.visit(tree)
-            renamer = _LocalRenamer(planner.scopes)
-            tree = renamer.visit(tree)
+            tree = _LocalRenamer(planner.scopes).visit(tree)
             mapping = planner.mapping
 
+    helpers: List[str] = []
     if encode_strings:
         if _has_future_annotations(tree):
             warnings.append(
-                "String transformation was skipped because "
-                "'from __future__ import annotations' is present."
+                "String encoding was skipped because 'from __future__ import annotations' is present."
             )
         else:
-            helper_name = _unique_identifier(tree, "_sb_decode")
-            protected = (
-                _docstring_nodes(tree)
-                | _pattern_constant_nodes(tree)
-                | _fstring_constant_nodes(tree)
-            )
-            encoder = _StringEncoder(helper_name, protected)
+            helper = _unique_identifier(tree, "_sb_text")
+            protected = _docstring_nodes(tree) | _pattern_constant_nodes(tree) | _fstring_constant_nodes(tree)
+            encoder = _StringEncoder(helper, protected, encoding_rounds)
             tree = encoder.visit(tree)
             if encoder.used:
-                _insert_string_helper(tree, helper_name)
+                helpers.append(
+                    f"def {helper}(data, keys, _bytes=bytes):\n"
+                    "    for key in reversed(keys):\n"
+                    "        data = _bytes((item ^ key for item in data))\n"
+                    "    return data.decode('utf-8', 'surrogatepass')\n"
+                )
 
+    if encode_numbers:
+        helper = _unique_identifier(tree, "_sb_number")
+        protected = _pattern_constant_nodes(tree)
+        if _has_future_annotations(tree):
+            protected |= _annotation_constant_nodes(tree)
+        encoder = _IntegerEncoder(helper, protected, encoding_rounds)
+        tree = encoder.visit(tree)
+        if encoder.used:
+            helpers.append(
+                f"def {helper}(data, keys, _bytes=bytes, _int=int):\n"
+                "    for key in reversed(keys):\n"
+                "        data = _bytes((item ^ key for item in data))\n"
+                "    return _int.from_bytes(data, 'big')\n"
+            )
+
+    if helpers:
+        _insert_helpers(tree, helpers)
     ast.fix_missing_locations(tree)
     try:
         output = ast.unparse(tree).rstrip() + "\n"
@@ -498,12 +512,7 @@ def transform_source(
         raise ValueError(f"Generated output failed validation for {filename}: {exc}") from exc
 
     if source.startswith("#!"):
-        first_line = source.splitlines()[0]
-        if not output.startswith(first_line):
-            output = first_line + "\n" + output
-
-    return TransformOutput(
-        code=output,
-        mapping=mapping,
-        warnings=tuple(warnings),
-    )
+        shebang = source.splitlines()[0]
+        if not output.startswith(shebang):
+            output = shebang + "\n" + output
+    return TransformOutput(output, mapping, tuple(warnings))
