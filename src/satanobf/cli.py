@@ -182,7 +182,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _check(args.input)
         if args.command == "info":
             print(f"SATANOBF {__version__}")
-            print("Levels: 1=rename locals, 2=+XOR strings, 3=+XOR integers, 4=+2 XOR rounds and builtin aliases, 5=+3 XOR rounds.")
+            print("Levels: 1=rename locals, 2=+BLAKE2s-derived XOR strings, 3=+XOR integers, 4=+2 seed-derivation rounds and aliases, 5=+3 rounds.")
             print("Runtime: portable Python facade; optional native decoder compiled as .pyd on Windows.")
             print("Built-in aliasing is conservative and skips names shadowed anywhere in the module.")
             return 0
