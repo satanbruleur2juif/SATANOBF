@@ -1,4 +1,4 @@
-"""SATANOBF: a conservative AST-based Python source obfuscator."""
+"""SATANOBF: an AST-based Python source obfuscator."""
 
 from .core import (
     ObfuscationOptions,
