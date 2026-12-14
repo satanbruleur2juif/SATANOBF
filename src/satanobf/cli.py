@@ -250,7 +250,7 @@ def _write_build_report(
         "level": args.level,
         "options": {
             "rename_private": args.rename_private,
-            "rename_builtins": args.rename_builtins,
+            "rename_builtins": bool((args.rename_builtins or (args.level >= 4 and not args.no_rename_builtins)) and args.runtime != "vm2"),
             "xor": args.xor,
             "pack": args.pack,
             "compile_cython": args.compile_cython,
