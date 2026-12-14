@@ -334,7 +334,16 @@ static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *local
     }
     Py_ssize_t pc = 0;
     PyObject *final_result = NULL;
-    VM2ExceptionHandler exception_handlers[SOBF2_MAX_EXCEPTION_DEPTH];
+    VM2ExceptionHandler *exception_handlers = PyMem_Calloc(
+        SOBF2_MAX_EXCEPTION_DEPTH, sizeof(VM2ExceptionHandler)
+    );
+    if (exception_handlers == NULL) {
+        PyErr_NoMemory();
+        Py_DECREF(stack);
+        Py_LeaveRecursiveCall();
+        PyThread_tss_set(&VM2RecursionDepth, (void *)previous_depth);
+        return -1;
+    }
     Py_ssize_t exception_handler_count = 0;
     PyObject *active_exception_type = NULL;
     PyObject *active_exception = NULL;
@@ -932,6 +941,7 @@ run_loop:
     Py_CLEAR(active_exception_type);
     Py_CLEAR(active_exception);
     Py_CLEAR(active_traceback);
+    PyMem_Free(exception_handlers);
     if (return_value != NULL) {
         if (final_result == NULL) {
             Py_INCREF(Py_None);
@@ -982,6 +992,7 @@ cleanup_error:
     Py_CLEAR(active_exception_type);
     Py_CLEAR(active_exception);
     Py_CLEAR(active_traceback);
+    PyMem_Free(exception_handlers);
     Py_LeaveRecursiveCall();
     PyThread_tss_set(&VM2RecursionDepth, (void *)previous_depth);
     return -1;
