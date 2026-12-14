@@ -286,3 +286,37 @@ def test_vm_cli_accepts_xor_and_emits_one_native_runtime(tmp_path: Path, monkeyp
     exec(compile(loader_text, str(loader), "exec"), namespace)
     assert namespace["ANSWER"] == 42
     assert namespace["MESSAGE"] == "xor mode works"
+
+
+
+def test_vm_loader_checks_ed25519_runtime_signature(tmp_path: Path):
+    from cryptography.exceptions import InvalidSignature
+    from satanobf.licensing import generate_keypair, sign_runtime_hash
+
+    private_key = tmp_path / "runtime-private.pem"
+    public_key = tmp_path / "runtime-public.pem"
+    generate_keypair(private_key, public_key)
+    extension = build_vm_runtime(tmp_path)
+    digest = hashlib.sha256(extension.read_bytes()).hexdigest()
+    raw_public, signature = sign_runtime_hash(digest, private_key)
+    payload = create_vm_payload("VALUE = 42", "sample.py")
+
+    loader = render_vm_loader(
+        payload, extension.name, digest,
+        runtime_public_key=raw_public, runtime_signature=signature,
+    )
+    script = tmp_path / "signed.py"
+    script.write_text(loader, encoding="utf-8")
+    namespace = {"__name__": "__main__", "__file__": str(script)}
+    exec(compile(loader, str(script), "exec"), namespace)
+    assert namespace["VALUE"] == 42
+
+    invalid_signature = bytes((signature[0] ^ 1,)) + signature[1:]
+    invalid_loader = render_vm_loader(
+        payload, extension.name, digest,
+        runtime_public_key=raw_public, runtime_signature=invalid_signature,
+    )
+    with pytest.raises(InvalidSignature):
+        exec(compile(invalid_loader, str(script), "exec"), {
+            "__name__": "__main__", "__file__": str(script),
+        })

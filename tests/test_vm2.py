@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import shutil
 import sys
@@ -486,3 +487,39 @@ def test_svm2_loader_rejects_incomplete_runtime_signature():
             "a" * 64,
             runtime_public_key=bytes((0,)) * 32,
         )
+
+
+
+def test_svm2_loader_checks_ed25519_runtime_signature(
+    tmp_path: Path, vm2_runtime_path: Path
+):
+    from cryptography.exceptions import InvalidSignature
+    from satanobf.licensing import generate_keypair, sign_runtime_hash
+
+    private_key = tmp_path / "runtime-private.pem"
+    public_key = tmp_path / "runtime-public.pem"
+    generate_keypair(private_key, public_key)
+    runtime = _copy_vm2_runtime(vm2_runtime_path, tmp_path)
+    digest = hashlib.sha256(runtime.read_bytes()).hexdigest()
+    raw_public, signature = sign_runtime_hash(digest, private_key)
+    payload = create_vm2_payload("RESULT = 42")
+
+    loader = render_vm2_loader(
+        payload, runtime.name, digest,
+        runtime_public_key=raw_public, runtime_signature=signature,
+    )
+    script = tmp_path / "signed_svm2.py"
+    script.write_text(loader, encoding="utf-8")
+    namespace = {"__name__": "__main__", "__file__": str(script)}
+    exec(compile(loader, str(script), "exec"), namespace)
+    assert namespace["RESULT"] == 42
+
+    invalid_signature = bytes((signature[0] ^ 1,)) + signature[1:]
+    invalid_loader = render_vm2_loader(
+        payload, runtime.name, digest,
+        runtime_public_key=raw_public, runtime_signature=invalid_signature,
+    )
+    with pytest.raises(InvalidSignature):
+        exec(compile(invalid_loader, str(script), "exec"), {
+            "__name__": "__main__", "__file__": str(script),
+        })
