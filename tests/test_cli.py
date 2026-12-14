@@ -147,3 +147,16 @@ def test_cli_verify_checks_generated_python_and_runtime_helper(tmp_path: Path):
     ]) == 0
     assert (output / "input.py").is_file()
     assert (output / "satanobf_runtime.py").is_file()
+
+
+
+def test_cli_verify_creates_runtime_helper_for_bytes_and_floats(tmp_path: Path):
+    source = tmp_path / "input.py"
+    output = tmp_path / "dist"
+    source.write_text("DATA = b'hello'\nVALUE = 1.25\n", encoding="utf-8")
+    assert main([
+        "obfuscate", str(source), "--bytes", "--floats",
+        "--verify", "-o", str(output),
+    ]) == 0
+    assert (output / "input.py").is_file()
+    assert (output / "satanobf_runtime.py").is_file()

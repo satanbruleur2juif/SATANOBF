@@ -537,7 +537,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
         print("Payload: custom SVM2 instructions compressed with zlib, encrypted with AES-256-GCM, and represented with Base512 in the .py loader.")
         print("SVM2 runs its own native instruction loop; it does not load marshal code objects or call PyEval_EvalCode.")
         print("Compatibility: supported Python subset only; unsupported syntax is rejected during compilation.")
-    elif args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers)):
+    elif args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers or selected.encode_bytes or selected.encode_floats)):
         runtime_file = _copy_runtime_helper(output_root)
         print(f"Runtime: {runtime_file}")
         if args.runtime == "native":
@@ -555,7 +555,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
     if args.verify:
         verification_paths = list(generated_paths.values())
         needs_helper = args.runtime == "native" or (
-            args.runtime == "python" and (selected.encode_strings or selected.encode_numbers)
+            args.runtime == "python" and (selected.encode_strings or selected.encode_numbers or selected.encode_bytes or selected.encode_floats)
         )
         if needs_helper:
             verification_paths.append(output_root / "satanobf_runtime.py")
