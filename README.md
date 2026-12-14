@@ -194,3 +194,6 @@ SATANOBF invokes Themida's documented /protect flow with explicit input and outp
 ## Important limits
 
 Offline signatures stop a customer from editing a license document without the signing key, but the client verifier can still be patched and a local clock can be changed. Machine IDs are hashed locally, not guaranteed to be permanent hardware identities. Keep the private signing key separate from releases and source control. Native .pyd files can be reverse-engineered, and Cython compilation is not a substitute for keeping sensitive server logic off the client.
+
+
+For project builds, private top-level functions and classes imported statically from other project modules are renamed consistently. Private class methods and function parameter names remain unchanged in project mode. Dynamic reflection, ambiguous module paths and package-root inputs disable the project-wide pass with a warning.

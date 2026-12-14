@@ -138,10 +138,12 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
         *,
         rename_methods: bool = True,
         rename_module_symbols: bool = True,
+        rename_arguments: bool = True,
     ) -> None:
         self.tree = tree
         self.rename_methods = rename_methods
         self.rename_module_symbols = rename_module_symbols
+        self.rename_arguments = rename_arguments
         self.token = secrets.token_hex(4)
         self.counter = 0
         self.used: Set[str] = set()
@@ -216,7 +218,7 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
                 candidates = []
             for method in candidates:
                 methods[method.name] = self._new_name()
-                args_map = self._plan_arguments(method)
+                args_map = self._plan_arguments(method) if self.rename_arguments else {}
                 if args_map:
                     method_args[method.name] = args_map
             if methods:
@@ -227,7 +229,7 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
         for node in self.tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if node.name in self.module_names:
-                    args_map = self._plan_arguments(node)
+                    args_map = self._plan_arguments(node) if self.rename_arguments else {}
                     if args_map:
                         self.function_args[node.name] = args_map
 
@@ -369,7 +371,10 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
         return node
 
 
-def rename_private_symbols(tree: ast.Module) -> Tuple[ast.Module, Dict[str, Dict[str, str]], Tuple[str, ...]]:
+def rename_private_symbols(
+    tree: ast.Module, *, rename_methods: bool = True,
+    rename_module_symbols: bool = True, rename_arguments: bool = True,
+) -> Tuple[ast.Module, Dict[str, Dict[str, str]], Tuple[str, ...]]:
     inspector = _ReflectionInspector()
     inspector.visit(tree)
     if inspector.reasons:
@@ -378,7 +383,10 @@ def rename_private_symbols(tree: ast.Module) -> Tuple[ast.Module, Dict[str, Dict
             + ", ".join(inspector.reasons)
         )
         return tree, {}, (warning,)
-    renamer = PrivateSymbolRenamer(tree)
+    renamer = PrivateSymbolRenamer(
+        tree, rename_methods=rename_methods,
+        rename_module_symbols=rename_module_symbols, rename_arguments=rename_arguments,
+    )
     renamer.plan()
     if not renamer.mapping:
         return tree, {}, ()

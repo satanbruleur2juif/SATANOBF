@@ -1,14 +1,16 @@
 """Public API and file/project orchestration."""
 from __future__ import annotations
 
+import ast
+import importlib.util
 import json
 import os
 import shutil
 import tempfile
 import tokenize
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, replace, replace
 from pathlib import Path
-from typing import Dict, Optional, Tuple, Union
+from typing import Dict, Optional, Set, Tuple, Union
 
 from .exceptions import InputPathError, OutputValidationError, SourceParseError
 from .transform_v125 import transform_source
@@ -36,6 +38,8 @@ class ObfuscationOptions:
     license_public_key: Optional[bytes] = None
     license_file_name: str = "SATANOBF.license"
     license_product: str = "SATANOBF protected script"
+    rename_private_methods: bool = True
+    rename_private_arguments: bool = True
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,8 @@ def obfuscate_source(source: str, *, options: Optional[ObfuscationOptions] = Non
             use_runtime=selected.use_runtime,
             rename_builtins=selected.rename_builtins,
             rename_private=selected.rename_private,
+            rename_private_methods=selected.rename_private_methods,
+            rename_private_arguments=selected.rename_private_arguments,
             license_public_key=selected.license_public_key,
             license_file_name=selected.license_file_name,
             license_product=selected.license_product,
@@ -105,6 +111,220 @@ def _atomic_write(path: Path, text: str, mode: Optional[int] = None) -> None:
         raise
 
 
+
+_REFLECTION_CALLS = {
+    "eval", "exec", "getattr", "setattr", "hasattr", "delattr",
+    "locals", "globals", "vars", "__import__",
+}
+_REFLECTION_ATTRS = {
+    "__dict__", "__name__", "__qualname__", "__annotations__",
+    "__getattribute__", "__setattr__", "__getattr__", "import_module",
+}
+
+
+class _ProjectReflectionInspector(ast.NodeVisitor):
+    def __init__(self) -> None:
+        self.reasons: list[str] = []
+
+    def visit_Call(self, node: ast.Call) -> None:
+        name = None
+        if isinstance(node.func, ast.Name):
+            name = node.func.id
+        elif isinstance(node.func, ast.Attribute):
+            name = node.func.attr
+        if name in _REFLECTION_CALLS or name == "import_module":
+            reason = f"dynamic/reflection call {name}()"
+            if reason not in self.reasons:
+                self.reasons.append(reason)
+        self.generic_visit(node)
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if node.attr in _REFLECTION_ATTRS:
+            reason = f"reflection attribute {node.attr}"
+            if reason not in self.reasons:
+                self.reasons.append(reason)
+        self.generic_visit(node)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if node.id == "__all__" and "__all__ export declarations" not in self.reasons:
+            self.reasons.append("__all__ export declarations")
+
+
+def _project_module_name(relative: Path) -> Optional[str]:
+    parts = list(relative.with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts) or None
+
+
+def _resolve_project_import(
+    module: Optional[str], level: int, current_module: Optional[str],
+    is_package: bool,
+) -> Optional[str]:
+    if not level:
+        return module
+    if not current_module:
+        return None
+    package = current_module if is_package else current_module.rpartition(".")[0]
+    if not package:
+        return None
+    try:
+        return importlib.util.resolve_name("." * level + (module or ""), package)
+    except (ImportError, ValueError):
+        return None
+
+
+class _ProjectPrivateImportRewriter(ast.NodeTransformer):
+    def __init__(
+        self,
+        tree: ast.Module,
+        *,
+        current_module: Optional[str],
+        is_package: bool,
+        module_names: Set[str],
+        exports: Dict[str, Dict[str, str]],
+    ) -> None:
+        self.current_module = current_module
+        self.is_package = is_package
+        self.module_names = module_names
+        self.exports = exports
+        self.prefix_modules: Dict[Tuple[str, ...], Set[str]] = {}
+        self.changed = False
+        self._scan_imports(tree)
+
+    def _add_prefix(self, prefix: Tuple[str, ...], module: str) -> None:
+        self.prefix_modules.setdefault(prefix, set()).add(module)
+
+    def _scan_imports(self, tree: ast.Module) -> None:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    parts = tuple(alias.name.split("."))
+                    if alias.asname:
+                        self._add_prefix((alias.asname,), alias.name)
+                    else:
+                        for size in range(1, len(parts) + 1):
+                            candidate = ".".join(parts[:size])
+                            if candidate in self.module_names:
+                                self._add_prefix(parts[:size], candidate)
+            elif isinstance(node, ast.ImportFrom):
+                module = _resolve_project_import(
+                    node.module, node.level, self.current_module, self.is_package
+                )
+                if not module:
+                    continue
+                names = self.exports.get(module, {})
+                for alias in node.names:
+                    replacement = names.get(alias.name)
+                    if replacement:
+                        alias.name = replacement
+                        if alias.asname is None:
+                            alias.asname = alias.name if alias.name == replacement else alias.asname
+                        if alias.asname is None:
+                            alias.asname = next(
+                                (name for name, value in names.items() if value == replacement),
+                                None,
+                            )
+                        self.changed = True
+                    elif alias.name != "*":
+                        candidate = f"{module}.{alias.name}"
+                        if candidate in self.module_names:
+                            local_name = alias.asname or alias.name
+                            self._add_prefix((local_name,), candidate)
+
+    @staticmethod
+    def _attribute_parts(node: ast.Attribute) -> Tuple[str, ...]:
+        parts = [node.attr]
+        value = node.value
+        while isinstance(value, ast.Attribute):
+            parts.append(value.attr)
+            value = value.value
+        if isinstance(value, ast.Name):
+            parts.append(value.id)
+            return tuple(reversed(parts))
+        return ()
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
+        self.generic_visit(node)
+        parts = self._attribute_parts(node)
+        if len(parts) < 2:
+            return node
+        for size in sorted(self.prefix_modules, key=len, reverse=True):
+            if len(parts) <= len(size) or parts[:len(size)] != size:
+                continue
+            candidates = self.prefix_modules[size]
+            if len(candidates) != 1:
+                continue
+            module = next(iter(candidates))
+            symbol = parts[len(size)]
+            replacement = self.exports.get(module, {}).get(symbol)
+            if replacement:
+                node.attr = replacement
+                self.changed = True
+                break
+        return node
+
+
+def _rewrite_project_private_imports(
+    root: Path,
+    output_dir: Path,
+    files: list[Path],
+    results: Dict[str, ObfuscationResult],
+) -> Dict[str, ObfuscationResult]:
+    module_by_file: Dict[str, Optional[str]] = {}
+    module_paths: Dict[str, list[str]] = {}
+    for source in files:
+        relative = source.relative_to(root).as_posix()
+        module = _project_module_name(Path(relative))
+        module_by_file[relative] = module
+        if module:
+            module_paths.setdefault(module, []).append(relative)
+
+    module_names = {name for name, paths in module_paths.items() if len(paths) == 1}
+    exports: Dict[str, Dict[str, str]] = {}
+    for relative, result in results.items():
+        module = module_by_file.get(relative)
+        if module in module_names:
+            definitions = result.mapping.get("<module-definitions>", {})
+            if definitions:
+                exports[module] = definitions
+
+    for relative, result in list(results.items()):
+        module = module_by_file.get(relative)
+        if not module:
+            continue
+        tree = ast.parse(result.code, filename=relative)
+        rewriter = _ProjectPrivateImportRewriter(
+            tree,
+            current_module=module,
+            is_package=Path(relative).name == "__init__.py",
+            module_names=module_names,
+            exports=exports,
+        )
+        if not rewriter.changed:
+            continue
+        tree = rewriter.visit(tree)
+        ast.fix_missing_locations(tree)
+        try:
+            rewritten = ast.unparse(tree).rstrip() + "\n"
+            if result.code.startswith("#!"):
+                rewritten = result.code.splitlines()[0] + "\n" + rewritten
+            compile(rewritten, relative, "exec")
+        except (SyntaxError, ValueError, TypeError) as exc:
+            raise OutputValidationError(
+                f"Cross-module import rewrite failed for '{relative}': {exc}"
+            ) from exc
+        source_path = root / Path(relative)
+        _atomic_write(
+            output_dir / Path(relative),
+            rewritten,
+            source_path.stat().st_mode & 0o777,
+        )
+        results[relative] = ObfuscationResult(rewritten, result.mapping, result.warnings)
+    return results
+
+
+
 def obfuscate_file(input_path: PathLike, output_path: PathLike, *,
                    options: Optional[ObfuscationOptions] = None) -> ObfuscationResult:
     source_path, destination = Path(input_path), Path(output_path)
@@ -137,40 +357,62 @@ def obfuscate_project(input_path: PathLike, output_dir: PathLike, *,
     files.sort()
     if not files:
         raise InputPathError(f"No Python files found in: {root}")
-    results: Dict[str, ObfuscationResult] = {}
     selected = options or ObfuscationOptions()
+    project_options = replace(
+        selected, rename_private_methods=False, rename_private_arguments=False
+    ) if selected.rename_private else selected
 
-    if not selected.rename_private:
+    module_paths: Dict[str, list[Path]] = {}
+    for source in files:
+        module = _project_module_name(source.relative_to(root))
+        if module:
+            module_paths.setdefault(module, []).append(source)
+
+    reflection_warning = None
+    if selected.rename_private and (root / "__init__.py").is_file():
+        reflection_warning = (
+            "Project-wide private renaming was skipped because the input root is a "
+            "package and its import name cannot be inferred safely."
+        )
+    elif selected.rename_private:
         for source in files:
-            relative = source.relative_to(root)
-            results[relative.as_posix()] = obfuscate_file(
-                source, out / relative, options=selected
-            )
-        return results
+            try:
+                inspector = _ProjectReflectionInspector()
+                inspector.visit(ast.parse(_read(source), filename=str(source)))
+            except (SyntaxError, ValueError):
+                continue
+            if inspector.reasons:
+                reflection_warning = (
+                    f"Project-wide private renaming was skipped because dynamic/reflection "
+                    f"access was found in '{source.relative_to(root).as_posix()}': "
+                    + ", ".join(inspector.reasons)
+                )
+                break
 
-    sources = {
-        source.relative_to(root).as_posix(): _read(source)
-        for source in files
-    }
-    rewritten, project_mappings, project_warnings = rename_project_private_symbols(sources)
-    file_options = replace(selected, rename_private=False)
-
+    results: Dict[str, ObfuscationResult] = {}
     for source in files:
         relative = source.relative_to(root)
-        key = relative.as_posix()
-        result = obfuscate_source(
-            rewritten[key], options=file_options, filename=str(source)
-        )
-        mapping = dict(project_mappings.get(key, {}))
-        mapping.update(result.mapping)
-        warnings = tuple(project_warnings.get(key, ())) + result.warnings
-        combined = ObfuscationResult(result.code, mapping, warnings)
-        try:
-            _atomic_write(out / relative, combined.code, source.stat().st_mode & 0o777)
-        except OSError as exc:
-            raise InputPathError(f"Cannot write '{out / relative}': {exc}") from exc
-        results[key] = combined
+        relative_name = relative.as_posix()
+        module = _project_module_name(relative)
+        file_options = project_options
+        extra_warnings = []
+        if reflection_warning:
+            file_options = replace(file_options, rename_private=False)
+            extra_warnings.append(reflection_warning)
+        elif selected.rename_private and module and len(module_paths.get(module, [])) > 1:
+            file_options = replace(file_options, rename_private=False)
+            extra_warnings.append(
+                f"Private symbol renaming was skipped for ambiguous project module '{module}'."
+            )
+        result = obfuscate_file(source, out / relative, options=file_options)
+        if extra_warnings:
+            result = ObfuscationResult(
+                result.code, result.mapping, result.warnings + tuple(extra_warnings)
+            )
+        results[relative_name] = result
 
+    if selected.rename_private and not reflection_warning:
+        results = _rewrite_project_private_imports(root, out, files, results)
     return results
 
 

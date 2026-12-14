@@ -78,3 +78,17 @@ Built-in aliasing uses a whole-module binding scan. A built-in is only aliased w
 - The standard native runtime only accelerates literal decoding. The legacy VM runtime executes CPython-marshalled code objects. SVM2 has a custom instruction interpreter but supports only its documented Python subset.
 - The optional .pyc output is ordinary version-specific Python bytecode.
 - Comments and formatting are not preserved because source is regenerated from the AST.
+
+
+## Cross-module private renaming
+
+When project mode is used with `--rename-private`, SATANOBF maps uniquely named
+project modules and rewrites static imports of private top-level functions and
+classes, including relative imports and module aliases. Public names remain
+unchanged. Private class methods and function parameter names stay stable in
+project mode because receiver types and dynamic keyword dictionaries cannot be
+resolved safely in general.
+
+Project-wide renaming is skipped with a warning when reflection or dynamic name
+lookup is detected, when a module path is ambiguous, or when the input root is
+itself a package whose import name cannot be inferred safely.
