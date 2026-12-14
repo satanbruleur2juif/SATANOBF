@@ -51,7 +51,9 @@ def _build_parser() -> argparse.ArgumentParser:
     obf.add_argument("--runtime", choices=("python", "native", "vm", "none"), default="python",
                      help="python/native = literal decoder; vm = .py loader plus native CPython-VM launcher (.pyd on Windows).")
     obf.add_argument("--pack", choices=("zlib", "none"), default="zlib",
-                     help="Compress VM bytecode before storing it as byte values (default: zlib).")
+                     help="Compress VM payload before encoding it (default: zlib).")
+    obf.add_argument("--xor", action="store_true",
+                     help="Use the native BLAKE2s-derived XOR VM format instead of AES-GCM; requires --runtime vm.")
     obf.add_argument("--pyc", action="store_true", help="Also compile output to ordinary Python bytecode (.pyc).")
     obf.add_argument("--map-file", type=Path, help="Write the private reverse-name mapping JSON.")
     obf.add_argument("--copy-data", action="store_true", help="Copy non-Python data files (opt-in).")
@@ -171,6 +173,8 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
         raise SatanObfError(f"Input does not exist: {args.input}")
     selected = _selected_options(args)
     vm_runtime_file: Optional[Path] = None
+    if args.xor and args.runtime != "vm":
+        raise SatanObfError("--xor requires --runtime vm.")
     if bool(args.themida_exe) != bool(args.themida_project):
         raise SatanObfError("--themida-exe and --themida-project must be supplied together.")
     if (args.themida_exe or args.themida_project) and not args.compile_cython:
@@ -195,6 +199,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                 result.code,
                 str(args.input),
                 compressed=args.pack == "zlib",
+                xor_enabled=args.xor,
             )
             destination.parent.mkdir(parents=True, exist_ok=True)
             vm_runtime_file = build_vm_runtime(output_root)
@@ -253,6 +258,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                     result.code,
                     relative,
                     compressed=args.pack == "zlib",
+                    xor_enabled=args.xor,
                 )
                 loader = render_vm_loader(
                     payload, runtime_relative, runtime_sha256
@@ -277,7 +283,11 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
         if vm_runtime_file is None:
             raise RuntimeError("VM runtime was not built.")
         print(f"Native VM runtime: {vm_runtime_file}")
-        print("Payload: AES-256-GCM authenticated encryption; decryption key is embedded in an obfuscated form.")
+        if args.xor:
+            print("Payload: BLAKE2s-derived XOR masking with an integrity tag; this is obfuscation, not strong encryption.")
+        else:
+            print("Payload: AES-256-GCM authenticated encryption; decryption key is embedded in an obfuscated form.")
+        print("Loader: custom Base512 representation, XOR-masked strings and short generated identifiers.")
         print("Runtime verification is embedded in the loader; no checksum sidecar is generated.")
     elif args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers)):
         runtime_file = _copy_runtime_helper(output_root)
@@ -354,7 +364,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "info":
             print(f"SATANOBF {__version__}")
             print("Levels: 1=rename locals, 2=+BLAKE2s-derived XOR strings, 3=+XOR integers, 4=+2 seed-derivation rounds and aliases, 5=+3 rounds.")
-            print("VM mode: AES-256-GCM encrypted .py payload + one reusable native CPython-VM launcher for a single file or full project.")
+            print("VM mode: AES-256-GCM by default; --xor selects the legacy BLAKE2s-derived XOR format. Both use a Base512 .py loader and one reusable native CPython-VM launcher.")
             print("Runtime: python/native literal decoder, or vm mode with a CPython-VM launcher compiled as .pyd on Windows.")
             print("Built-in aliasing is conservative and skips names shadowed anywhere in the module.")
             print("Private renaming: --rename-private renames underscore-prefixed definitions and supported internal call sites; public names stay stable.")

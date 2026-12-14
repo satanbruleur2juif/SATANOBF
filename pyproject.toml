@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satanobf"
-version = "1.6.0"
+version = "1.7.0"
 description = "AST-based Python source obfuscator with an optional native runtime"
 readme = "README.md"
 requires-python = ">=3.9"

@@ -23,11 +23,14 @@ def _load_native_vm(tmp_path: Path):
     return module, extension
 
 
-def _run_loader(tmp_path: Path, payload_source: str, *, compressed: bool = True):
+def _run_loader(
+    tmp_path: Path, payload_source: str, *, compressed: bool = True, xor_enabled: bool = False
+):
     payload = create_vm_payload(
         payload_source,
         "private/local/path/sample.py",
         compressed=compressed,
+        xor_enabled=xor_enabled,
     )
     extension = build_vm_runtime(tmp_path)
     loader = render_vm_loader(
@@ -207,3 +210,76 @@ def test_vm_project_uses_one_shared_runtime_for_all_python_files(tmp_path: Path,
     monkeypatch.syspath_prepend(str(output))
     namespace = runpy.run_path(str(output / "main.py"))
     assert namespace["RESULT"] == 42
+
+
+def test_custom_base512_round_trip_uses_512_private_use_symbols():
+    from satanobf.vm import _base512_decode, _base512_encode
+
+    original = bytes(range(256)) + b"SATANOBF Base512"
+    encoded = _base512_encode(original)
+    assert encoded
+    assert all(0xE000 <= ord(character) <= 0xE1FF for character in encoded)
+    assert _base512_decode(encoded, len(original)) == original
+
+
+def test_vm_loader_runs_xor_payload_with_base512_bootstrap(tmp_path: Path):
+    namespace, script, extension, payload = _run_loader(
+        tmp_path,
+        "def answer():\n    return 40 + 2\nMESSAGE = 'native xor payload works'\n",
+        xor_enabled=True,
+    )
+    assert payload.xor_enabled is True
+    assert namespace["answer"]() == 42
+    assert namespace["MESSAGE"] == "native xor payload works"
+    loader = script.read_text(encoding="utf-8")
+    assert "AESGCM" not in loader
+    assert "public_key" not in loader.lower()
+    assert "#" not in loader
+    assert "native xor payload works" not in loader
+    assert not Path(str(extension) + ".sha256").exists()
+
+
+def test_modified_xor_payload_is_rejected_by_native_runtime(tmp_path: Path):
+    from dataclasses import replace
+
+    payload = create_vm_payload("VALUE = 42\n", "sample.py", xor_enabled=True)
+    changed = bytearray(payload.blob)
+    changed[-1] ^= 0x01
+    altered = replace(payload, blob=bytes(changed))
+    extension = build_vm_runtime(tmp_path)
+    loader = render_vm_loader(
+        altered,
+        extension.name,
+        hashlib.sha256(extension.read_bytes()).hexdigest(),
+    )
+    script = tmp_path / "tampered_xor.py"
+    script.write_text(loader, encoding="utf-8")
+    with pytest.raises(RuntimeError, match="integrity"):
+        exec(compile(loader, str(script), "exec"), {
+            "__name__": "__main__",
+            "__file__": str(script),
+        })
+
+
+def test_vm_cli_accepts_xor_and_emits_one_native_runtime(tmp_path: Path, monkeypatch):
+    from satanobf.cli import main
+
+    source = tmp_path / "source.py"
+    output = tmp_path / "dist"
+    source.write_text("MESSAGE = 'xor mode works'\nANSWER = 20 + 22\n", encoding="utf-8")
+    assert main([
+        "obfuscate", str(source), "--level", "5", "--rename-private",
+        "--runtime", "vm", "--xor", "--pack", "zlib", "-o", str(output),
+    ]) == 0
+
+    loader = output / "source.py"
+    runtime_files = list(output.glob("_satanobf_vm*.pyd")) or list(output.glob("_satanobf_vm*.so"))
+    assert loader.is_file()
+    assert len(runtime_files) == 1
+    loader_text = loader.read_text(encoding="utf-8")
+    assert "xor mode works" not in loader_text
+    monkeypatch.syspath_prepend(str(output))
+    namespace = {"__name__": "__main__", "__file__": str(loader)}
+    exec(compile(loader_text, str(loader), "exec"), namespace)
+    assert namespace["ANSWER"] == 42
+    assert namespace["MESSAGE"] == "xor mode works"

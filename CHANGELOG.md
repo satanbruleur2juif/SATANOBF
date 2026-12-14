@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.0] - 2026-12-14
+
+### Added
+- Restored the opt-in `--xor` VM mode using the native runtime's versioned BLAKE2s-derived XOR container with an integrity tag.
+- Added a custom Base512 representation based on a 512-symbol Unicode private-use alphabet for the generated Python bootstrap and hidden AES key material.
+- Generated VM bootstraps now XOR-mask internal strings, use short generated identifiers, and verify the companion native runtime before loading it.
+- Kept one shared native `.pyd` runtime for every protected Python module in a project.
+
+### Compatibility and security notes
+- AES-256-GCM remains the default VM payload mode; `--xor` must be explicitly selected and is weaker than authenticated encryption.
+- Base512 is a custom representation, not encryption. XOR and hidden identifiers increase analysis effort but do not prevent recovery by someone controlling the client machine.
+- VM execution still uses CPython's own virtual machine and requires a matching native runtime for the target Python ABI and platform.
+
+
 ## [1.6.0] - 2026-12-14
 
 ### Changed

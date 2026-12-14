@@ -1,16 +1,19 @@
-"""Authenticated, encrypted VM payloads for SATANOBF."""
+"""Versioned VM payloads and compact generated loaders for SATANOBF."""
 from __future__ import annotations
 
+import hashlib
 import marshal
 import secrets
 import zlib
 from dataclasses import dataclass
-from pathlib import Path
 
 MAGIC = b"SOBFVM02"
+XOR_MAGIC = b"SOBFVM01"
 MAX_PAYLOAD_SIZE = 64 * 1024 * 1024
 MAX_PLAIN_SIZE = 128 * 1024 * 1024
-FLAG_ZLIB = 0x01
+FLAG_XOR = 0x01
+FLAG_ZLIB = 0x02
+FLAG_INTEGRITY = 0x04
 
 
 @dataclass(frozen=True)
@@ -21,19 +24,72 @@ class VMPayload:
     aad: bytes
     compressed: bool
     blob: bytes
+    xor_enabled: bool = False
 
 
-def _bytes_literal(value: bytes) -> str:
-    if not value:
-        return "bytes()"
-    chunks = []
-    for offset in range(0, len(value), 24):
-        chunks.append("    " + ", ".join(str(byte) for byte in value[offset:offset + 24]))
-    return "bytes((\n" + ",\n".join(chunks) + "\n))"
+def _derive_key(seed: bytes, nonce: bytes, purpose: bytes) -> bytes:
+    if len(seed) != 32 or len(nonce) != 16:
+        raise ValueError("Invalid SATANOBF key material")
+    context = b"SATANOBF/v1/" + purpose + b"/" + nonce
+    return hashlib.blake2s(context, key=seed, digest_size=32).digest()
 
 
-def _text_literal(value: str) -> str:
-    return _bytes_literal(value.encode("ascii")) + ".decode()"
+def _keystream(seed: bytes, nonce: bytes, length: int) -> bytes:
+    key = _derive_key(seed, nonce, b"stream")
+    output = bytearray()
+    counter = 0
+    while len(output) < length:
+        block_input = b"SATANOBF/v1/block/" + nonce + counter.to_bytes(8, "big")
+        output.extend(hashlib.blake2s(block_input, key=key, digest_size=32).digest())
+        counter += 1
+        if counter >= 1 << 64:
+            raise ValueError("SATANOBF payload exceeds the stream counter limit")
+    return bytes(output[:length])
+
+
+def _xor_payload(data: bytes, seed: bytes, nonce: bytes) -> bytes:
+    stream = _keystream(seed, nonce, len(data))
+    return bytes(value ^ stream[index] for index, value in enumerate(data))
+
+
+def _base512_encode(data: bytes) -> str:
+    """Encode bytes into 9-bit symbols using the 512-codepoint private-use alphabet."""
+    accumulator = 0
+    bit_count = 0
+    output: list[str] = []
+    for value in data:
+        accumulator = (accumulator << 8) | value
+        bit_count += 8
+        while bit_count >= 9:
+            bit_count -= 9
+            output.append(chr(0xE000 + ((accumulator >> bit_count) & 0x1FF)))
+            accumulator &= (1 << bit_count) - 1
+    if bit_count:
+        output.append(chr(0xE000 + ((accumulator << (9 - bit_count)) & 0x1FF)))
+    return "".join(output)
+
+
+def _base512_decode(value: str, expected_length: int) -> bytes:
+    if expected_length < 0:
+        raise ValueError("Invalid Base512 output length")
+    output = bytearray()
+    accumulator = 0
+    bit_count = 0
+    for character in value:
+        symbol = ord(character) - 0xE000
+        if symbol < 0 or symbol > 0x1FF:
+            raise ValueError("Invalid Base512 symbol")
+        accumulator = (accumulator << 9) | symbol
+        bit_count += 9
+        while bit_count >= 8:
+            bit_count -= 8
+            output.append((accumulator >> bit_count) & 0xFF)
+            accumulator &= (1 << bit_count) - 1
+    if bit_count and accumulator:
+        raise ValueError("Invalid Base512 padding")
+    if len(output) != expected_length:
+        raise ValueError("Invalid Base512 payload length")
+    return bytes(output)
 
 
 def create_vm_payload(
@@ -41,16 +97,9 @@ def create_vm_payload(
     filename: str,
     *,
     compressed: bool = True,
+    xor_enabled: bool = False,
 ) -> VMPayload:
     del filename
-    try:
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    except ImportError as exc:
-        raise RuntimeError(
-            "AES-256-GCM VM protection requires cryptography. "
-            "Install it with: python -m pip install 'satanobf[protect]'"
-        ) from exc
-
     code = compile(source, "<satanobf>", "exec", dont_inherit=True)
     raw = marshal.dumps(code)
     if len(raw) > MAX_PLAIN_SIZE:
@@ -60,13 +109,40 @@ def create_vm_payload(
     if len(packed) > MAX_PAYLOAD_SIZE:
         raise ValueError(f"VM payload exceeds the {MAX_PAYLOAD_SIZE}-byte packed limit")
 
+    if xor_enabled:
+        seed = secrets.token_bytes(32)
+        nonce = secrets.token_bytes(16)
+        flags = FLAG_XOR | FLAG_INTEGRITY | (FLAG_ZLIB if compressed else 0)
+        digest = hashlib.sha256(raw).digest()
+        prefix = XOR_MAGIC + bytes((flags,)) + nonce + seed + digest
+        encrypted = _xor_payload(packed, seed, nonce)
+        auth_key = _derive_key(seed, nonce, b"auth")
+        tag = hashlib.blake2s(prefix + encrypted, key=auth_key, digest_size=32).digest()
+        blob = prefix + tag + encrypted
+        return VMPayload(
+            data=encrypted,
+            key=seed,
+            nonce=nonce,
+            aad=prefix + tag,
+            compressed=compressed,
+            blob=blob,
+            xor_enabled=True,
+        )
+
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError as exc:
+        raise RuntimeError(
+            "AES-256-GCM VM protection requires cryptography. "
+            "Install it with: python -m pip install 'satanobf[protect]'"
+        ) from exc
+
     key = secrets.token_bytes(32)
     nonce = secrets.token_bytes(12)
     flags = FLAG_ZLIB if compressed else 0
     aad = MAGIC + bytes((flags,))
     encrypted = AESGCM(key).encrypt(nonce, packed, aad)
     blob = aad + nonce + encrypted
-
     return VMPayload(
         data=encrypted,
         key=key,
@@ -74,7 +150,14 @@ def create_vm_payload(
         aad=aad,
         compressed=compressed,
         blob=blob,
+        xor_enabled=False,
     )
+
+
+def _xor_string_expression(value: str) -> str:
+    mask = secrets.randbelow(255) + 1
+    encoded = tuple(byte ^ mask for byte in value.encode("utf-8"))
+    return f"v1({encoded!r}, {mask})"
 
 
 def render_vm_loader(
@@ -87,81 +170,92 @@ def render_vm_loader(
     if (
         not parts
         or relative.startswith("/")
-        or any(part in {".", ""} for part in relative.split("/"))
+        or any(part in {"." , ""} for part in relative.split("/"))
     ):
         raise ValueError("Runtime path must be a non-empty relative path")
     if len(runtime_sha256) != 64 or any(
         char not in "0123456789abcdef" for char in runtime_sha256
     ):
         raise ValueError("Runtime digest must be a 64-character lowercase hex digest")
-    if len(payload.key) != 32 or len(payload.nonce) != 12:
-        raise ValueError("Invalid encrypted payload key or nonce")
-    if not payload.blob.startswith(MAGIC):
-        raise ValueError("Unsupported SATANOBF encrypted payload format")
+    if not payload.blob:
+        raise ValueError("VM payload cannot be empty")
 
-    mask = secrets.randbelow(255) + 1
-    hidden_key = bytes(value ^ mask for value in payload.key)
-    encrypted_literal = _bytes_literal(payload.data)
-    key_literal = _bytes_literal(hidden_key)
-    nonce_literal = _bytes_literal(payload.nonce)
-    aad_literal = _bytes_literal(payload.aad)
-    digest_literal = _bytes_literal(bytes.fromhex(runtime_sha256))
-    importlib_literal = _text_literal("importlib")
-    crypto_module_literal = _text_literal(
-        "cryptography.hazmat.primitives.ciphers.aead"
-    )
-    aes_name_literal = _text_literal("AESGCM")
-    path_module_literal = _text_literal("pathlib")
-    hash_module_literal = _text_literal("hashlib")
-    hash_name_literal = _text_literal("sha256")
-    util_module_literal = _text_literal("importlib.util")
-    sys_module_literal = _text_literal("sys")
-    runtime_module_literal = _text_literal("_satanobf_vm")
-    exec_name_literal = _text_literal("__satanobf_exec__")
-
+    encoded_payload = _base512_encode(payload.blob)
     lines = [
-        f"v1 = __import__({importlib_literal})",
-        f"v2 = v1.import_module({crypto_module_literal})",
-        f"v3 = getattr(v2, {aes_name_literal})",
-        f"v4 = bytes((v5 ^ {mask} for v5 in {key_literal}))",
-        f"v6 = v3(v4).decrypt({nonce_literal}, {encrypted_literal}, {aad_literal})",
+        "v1 = lambda v2, v3: bytes((v4 ^ v3 for v4 in v2)).decode()",
+        "def v5(v6, v7):",
+        "    v8 = bytearray()",
+        "    v9 = 0",
+        "    v10 = 0",
+        "    for v11 in v6:",
+        "        v12 = ord(v11) - 57344",
+        "        if v12 < 0 or v12 > 511:",
+        f"            raise ValueError({_xor_string_expression('Invalid protected payload')})",
+        "        v9 = (v9 << 9) | v12",
+        "        v10 += 9",
+        "        while v10 >= 8:",
+        "            v10 -= 8",
+        "            v8.append((v9 >> v10) & 255)",
+        "            v9 &= (1 << v10) - 1",
+        "    if v10 and v9:",
+        f"        raise ValueError({_xor_string_expression('Invalid protected payload padding')})",
+        "    if len(v8) != v7:",
+        f"        raise ValueError({_xor_string_expression('Invalid protected payload length')})",
+        "    return bytes(v8)",
+        f"v13 = v5({encoded_payload!r}, {len(payload.blob)})",
+        f"v14 = __import__({_xor_string_expression('pathlib')}, fromlist=({_xor_string_expression('Path')},))",
+        f"v15 = getattr(v14, {_xor_string_expression('Path')})",
+        f"v16 = v15(__file__).resolve().parent.joinpath(*{_xor_string_expression(relative)}.split('/'))",
+        "if not v16.is_file() or v16.is_symlink() or v16.stat().st_size > 67108864:",
+        f"    raise ImportError({_xor_string_expression('Protected runtime is missing or invalid')})",
+        f"v17 = __import__({_xor_string_expression('hashlib')})",
+        f"v18 = getattr(v17, {_xor_string_expression('sha256')})(v16.read_bytes()).hexdigest()",
+        f"if v18 != {_xor_string_expression(runtime_sha256)}:",
+        f"    raise ImportError({_xor_string_expression('Protected runtime verification failed')})",
+        f"v19 = __import__({_xor_string_expression('importlib.util')}, fromlist=({_xor_string_expression('spec_from_file_location')},))",
+        f"v20 = {_xor_string_expression('_satanobf_vm')}",
+        f"v21 = v19.spec_from_file_location(v20, str(v16))",
+        "if v21 is None or v21.loader is None:",
+        f"    raise ImportError({_xor_string_expression('Protected runtime cannot be loaded')})",
+        "v22 = v19.module_from_spec(v21)",
+        f"v23 = __import__({_xor_string_expression('sys')})",
+        "v24 = v23.modules",
+        "v24[v20] = v22",
+        "try:",
+        "    v21.loader.exec_module(v22)",
+        "except BaseException:",
+        "    v24.pop(v20, None)",
+        "    raise",
     ]
 
-    if payload.compressed:
-        zlib_module_literal = _text_literal("zlib")
+    if payload.xor_enabled:
         lines.extend([
-            f"v7 = v1.import_module({zlib_module_literal}).decompressobj()",
-            f"v8 = v7.decompress(v6, {MAX_PLAIN_SIZE + 1})",
-            f"if len(v8) > {MAX_PLAIN_SIZE} or not v7.eof or v7.unconsumed_tail or v7.unused_data:",
-            "    raise RuntimeError('Invalid protected payload')",
+            f"getattr(v22, {_xor_string_expression('__satanobf__')})(__name__, __file__, v13)",
         ])
     else:
-        lines.append("v8 = v6")
+        mask = secrets.randbelow(255) + 1
+        hidden_key = bytes(value ^ mask for value in payload.key)
         lines.extend([
-            f"if len(v8) > {MAX_PLAIN_SIZE}:",
-            "    raise RuntimeError('Invalid protected payload')",
+            f"v25 = v5({_base512_encode(hidden_key)!r}, {len(hidden_key)})",
+            f"v26 = bytes((v27 ^ {mask} for v27 in v25))",
+            f"v28 = __import__({_xor_string_expression('cryptography.hazmat.primitives.ciphers.aead')}, fromlist=({_xor_string_expression('AESGCM')},))",
+            f"v29 = getattr(v28, {_xor_string_expression('AESGCM')})(v26)",
+            "v30 = v29.decrypt(v13[9:21], v13[21:], v13[:9])",
         ])
-
-    lines.extend([
-        f"v9 = v1.import_module({path_module_literal}).Path(__file__).resolve().parent.joinpath(*{parts!r})",
-        "if not v9.is_file() or v9.is_symlink() or v9.stat().st_size > 67108864:",
-        "    raise ImportError('Protected runtime is missing or invalid')",
-        f"v10 = v1.import_module({hash_module_literal})",
-        f"v11 = getattr(v10, {hash_name_literal})(v9.read_bytes()).digest()",
-        f"if v11 != {digest_literal}:",
-        "    raise ImportError('Protected runtime verification failed')",
-        f"v12 = v1.import_module({util_module_literal})",
-        f"v13 = v12.spec_from_file_location({runtime_module_literal}, str(v9))",
-        "if v13 is None or v13.loader is None:",
-        "    raise ImportError('Protected runtime cannot be loaded')",
-        "v14 = v12.module_from_spec(v13)",
-        f"v15 = v1.import_module({sys_module_literal})",
-        f"v15.modules[{runtime_module_literal}] = v14",
-        "try:",
-        "    v13.loader.exec_module(v14)",
-        "except BaseException:",
-        f"    v15.modules.pop({runtime_module_literal}, None)",
-        "    raise",
-        f"getattr(v14, {exec_name_literal})(__name__, __file__, v8)",
-    ])
+        if payload.compressed:
+            lines.extend([
+                f"v31 = __import__({_xor_string_expression('zlib')}).decompressobj()",
+                "v32 = v31.decompress(v30, 134217729)",
+                "if len(v32) > 134217728 or not v31.eof or v31.unconsumed_tail or v31.unused_data:",
+                f"    raise RuntimeError({_xor_string_expression('Invalid protected payload')})",
+                "v30 = v32",
+            ])
+        else:
+            lines.extend([
+                "if len(v30) > 134217728:",
+                f"    raise RuntimeError({_xor_string_expression('Invalid protected payload')})",
+            ])
+        lines.append(
+            f"getattr(v22, {_xor_string_expression('__satanobf_exec__')})(__name__, __file__, v30)"
+        )
     return "\n".join(lines) + "\n"

@@ -25,7 +25,7 @@ satanobf obfuscate .\main.py --level 5 --runtime python -o .\dist
 VM mode keeps the entrypoint as a .py loader and stores the original code object as an AES-256-GCM encrypted payload.
 
 ~~~powershell
-satanobf obfuscate .\main.py --level 5 --rename-private --runtime vm --pack zlib -o .\dist
+satanobf obfuscate .\main.py --level 5 --rename-private --runtime vm --xor --pack zlib -o .\dist
 ~~~
 
 Expected output:
@@ -47,6 +47,12 @@ satanobf build-runtime --kind both -o .\runtime
 ~~~
 
 The VM mode still executes marshalled code objects using CPython's VM and remains specific to the target CPython version and platform. The AES-GCM key must be present in the offline loader, so an analyst who controls the client machine can recover it. Masking the key and using short variable names deter casual inspection but do not provide secrecy against a determined reverse engineer.
+
+The optional `--xor` mode selects the native BLAKE2s-derived XOR container instead of the default AES-256-GCM payload. The generated .py bootstrap uses a custom Base512 (512 private-use Unicode symbols) representation, XOR-masked internal strings, and short identifiers. The Base512 layer is only an encoding; XOR is obfuscation and is weaker than AES-GCM. The paired `.pyd` remains the native CPython-VM runtime, shared by every loader in a project.
+
+~~~powershell
+satanobf obfuscate .\mon_projet --level 5 --rename-private --runtime vm --xor --pack zlib -o .\dist
+~~~
 
 ## Levels
 
