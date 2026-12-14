@@ -43,7 +43,7 @@ def test_project_private_renaming_updates_relative_imports_and_keywords(
     assert results["worker.py"].mapping
     assert results["main.py"].mapping == {}
 
-    monkeypatch.syspath_prepend(str(output.parent))
+    monkeypatch.syspath_prepend(str(output))
     namespace = runpy.run_module(f"{package}.main", run_name="__main__")
     assert namespace["RESULT"] == 42
 
@@ -75,7 +75,7 @@ def test_project_module_import_keeps_target_private_names_unchanged(
     assert "def _calculate(" in worker
     assert any("module or wildcard imports" in warning for warning in results["worker.py"].warnings)
 
-    monkeypatch.syspath_prepend(str(output.parent))
+    monkeypatch.syspath_prepend(str(output))
     namespace = runpy.run_module(f"{package}.main", run_name="__main__")
     assert namespace["RESULT"] == 42
 
