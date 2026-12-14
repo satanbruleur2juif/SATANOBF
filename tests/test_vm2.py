@@ -326,7 +326,7 @@ def test_svm2_rejects_unsupported_pack_mode(tmp_path: Path):
     ]) == 2
 
 def test_svm2_for_break_releases_iterator_before_skipping_else():
-    program = compile_source("for item in range(3):\\n    break\\n")
+    program = compile_source("for item in range(3):\n    break\n")
     code = program["code"]
     cleanup_targets = [
         argument
@@ -340,7 +340,7 @@ def test_svm2_for_break_releases_iterator_before_skipping_else():
 
 
 def test_svm2_delete_uses_python_name_errors(tmp_path: Path, vm2_native_runtime):
-    source = "def remove_unbound():\\n    del missing\\n"
+    source = "def remove_unbound():\n    del missing\n"
     namespace = {"__name__": "__main__", "__file__": str(tmp_path / "delete.py")}
     vm2_native_runtime.run(create_vm2_payload(source), namespace)
 
@@ -352,14 +352,14 @@ def test_svm2_delete_uses_python_name_errors(tmp_path: Path, vm2_native_runtime)
         "__file__": str(tmp_path / "delete_module.py"),
     }
     with pytest.raises(NameError, match="missing"):
-        vm2_native_runtime.run(create_vm2_payload("del missing\\n"), module_namespace)
+        vm2_native_runtime.run(create_vm2_payload("del missing\n"), module_namespace)
 
 
 def test_svm2_rejects_future_imports_instead_of_binding_them_as_names():
     with pytest.raises(VM2CompileError, match="Future imports are not supported"):
-        compile_source("from __future__ import annotations\\nVALUE = 1\\n")
+        compile_source("from __future__ import annotations\nVALUE = 1\n")
 
 
 def test_svm2_rejects_python_compile_errors_before_emitting_bytecode():
     with pytest.raises(VM2CompileError, match="Unable to parse source"):
-        compile_source("print(value=1, value=2)\\n")
+        compile_source("print(value=1, value=2)\n")
