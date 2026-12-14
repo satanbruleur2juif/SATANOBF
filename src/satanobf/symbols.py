@@ -154,6 +154,7 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
         self.method_args: Dict[str, Dict[str, Dict[str, str]]] = {}
         self.scope_stack: List[Tuple[Set[str], Set[str], Dict[str, str]]] = []
         self.class_stack: List[str] = []
+        self.function_depth = 0
         self.mapping: Dict[str, Dict[str, str]] = {}
 
     def _new_name(self) -> str:
@@ -241,16 +242,19 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
     def _visit_function(self, node: ast.AST) -> ast.AST:
         original_name = node.name
         current_class = self.class_stack[-1] if self.class_stack else None
-        if current_class is not None:
+        if current_class is not None and self.function_depth == 0:
             method_map = self.method_names.get(current_class, {})
             argument_map = self.method_args.get(current_class, {}).get(original_name, {})
             if original_name in method_map:
                 node.name = method_map[original_name]
-        else:
+        elif current_class is None and self.function_depth == 0:
             argument_map = self.function_args.get(original_name, {})
             if original_name in self.module_names:
                 node.name = self.module_names[original_name]
+        else:
+            argument_map = {}
 
+        original_arguments = {argument.arg for argument in _arguments(node.args)}
         node.decorator_list = [self.visit(item) for item in node.decorator_list]
         node.args.defaults = [self.visit(item) for item in node.args.defaults]
         node.args.kw_defaults = [
@@ -268,9 +272,11 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
         collector = _LocalCollector()
         for statement in node.body:
             collector.visit(statement)
-        local_names = set(collector.names) | set(argument_map)
+        local_names = set(collector.names) | original_arguments | set(argument_map)
         self.scope_stack.append((local_names, set(collector.globals), argument_map))
+        self.function_depth += 1
         node.body = [self.visit(statement) for statement in node.body]
+        self.function_depth -= 1
         self.scope_stack.pop()
         return node
 
@@ -285,7 +291,7 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
         node.decorator_list = [self.visit(item) for item in node.decorator_list]
         node.bases = [self.visit(item) for item in node.bases]
         node.keywords = [self.visit(item) for item in node.keywords]
-        if original_name in self.module_names:
+        if original_name in self.module_names and not self.class_stack and self.function_depth == 0:
             node.name = self.module_names[original_name]
         self.class_stack.append(original_name)
         node.body = [self.visit(item) for item in node.body]
@@ -320,7 +326,9 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
     def visit_Call(self, node: ast.Call) -> ast.AST:
         function_args: Dict[str, str] = {}
         if isinstance(node.func, ast.Name):
-            function_args = self.function_args.get(node.func.id, {})
+            original_name = node.func.id
+            if original_name in self.module_names and self._resolve(original_name) == self.module_names[original_name]:
+                function_args = self.function_args.get(original_name, {})
         elif isinstance(node.func, ast.Attribute):
             original_attr = node.func.attr
             receiver = node.func.value
