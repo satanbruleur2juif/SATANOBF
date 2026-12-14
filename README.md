@@ -106,7 +106,7 @@ For internal code that is not imported by outside modules, enable the optional p
 satanobf obfuscate .\main.py --level 5 --rename-private -o .\dist
 ~~~
 
-It renames underscore-prefixed top-level functions/classes, supported underscore-prefixed class methods, and their arguments. Internal direct calls and supported `self`/`cls`/class attribute calls are rewritten too. Public top-level names are deliberately kept stable. When the file uses dynamic lookup or reflection (such as `getattr`, `globals`, `locals`, `__all__`, or reflective attributes), this pass is skipped with a warning instead of guessing. Treat underscore-prefixed APIs as private and do not import them from other modules after obfuscation.
+For a single file, it renames underscore-prefixed top-level functions/classes, supported private methods, and their internal arguments. For a project, it also updates static imports of private top-level functions/classes between project modules. Project mode keeps private method names unchanged because arbitrary instance types cannot be resolved safely across files. Public top-level names stay stable. If any project file uses dynamic lookup or reflection (such as `getattr`, `globals`, `locals`, `__all__`, or reflective attributes), project-wide private renaming is disabled with a warning rather than guessing. Imports from outside the project are not rewritten.
 
 ## Other options
 
