@@ -114,3 +114,36 @@ def test_check_vm2_accepts_supported_file(tmp_path: Path):
     source = tmp_path / "supported.py"
     source.write_text("def add(left, right):\n    return left + right\nRESULT = add(20, 22)\n", encoding="utf-8")
     assert main(["check", str(source), "--runtime", "vm2"]) == 0
+
+
+
+def test_cli_build_report_contains_transform_summary(tmp_path: Path):
+    import json
+
+    source = tmp_path / "input.py"
+    output = tmp_path / "dist"
+    report = tmp_path / "reports" / "build.json"
+    source.write_text(
+        "def _hidden(value):\n    return len([value]) + 1\nRESULT = _hidden(4)\n",
+        encoding="utf-8",
+    )
+    assert main([
+        "obfuscate", str(source), "--level", "5", "--rename-private",
+        "--report", str(report), "-o", str(output),
+    ]) == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["runtime"] == "python"
+    assert data["summary"]["files"] == 1
+    assert data["summary"]["renamed_items"] > 0
+    assert data["files"][0]["output_bytes"] > 0
+
+
+def test_cli_verify_checks_generated_python_and_runtime_helper(tmp_path: Path):
+    source = tmp_path / "input.py"
+    output = tmp_path / "dist"
+    source.write_text("MESSAGE = 'hello'\n", encoding="utf-8")
+    assert main([
+        "obfuscate", str(source), "--level", "5", "--verify", "-o", str(output),
+    ]) == 0
+    assert (output / "input.py").is_file()
+    assert (output / "satanobf_runtime.py").is_file()
