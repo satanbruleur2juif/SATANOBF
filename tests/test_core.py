@@ -206,3 +206,29 @@ def test_project_private_renaming_keeps_class_methods_stable(tmp_path: Path):
     )
     worker_text = (output / "pkg" / "worker.py").read_text(encoding="utf-8")
     assert "def _run" in worker_text
+
+
+
+def test_project_private_renaming_is_disabled_for_root_package(tmp_path: Path):
+    from satanobf import ObfuscationOptions
+
+    project = tmp_path / "source_package"
+    project.mkdir()
+    (project / "__init__.py").write_text(
+        "from .worker import _calculate\n",
+        encoding="utf-8",
+    )
+    (project / "worker.py").write_text(
+        "def _calculate(value):\n    return value * 2\n",
+        encoding="utf-8",
+    )
+
+    output = tmp_path / "dist"
+    results = obfuscate_project(
+        project, output,
+        options=ObfuscationOptions(rename_locals=False, rename_private=True),
+    )
+    worker_text = (output / "worker.py").read_text(encoding="utf-8")
+    assert "def _calculate" in worker_text
+    assert any("input root is a package" in warning
+               for warning in results["worker.py"].warnings)

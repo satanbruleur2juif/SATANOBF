@@ -4,7 +4,7 @@
 
 ### Added
 - Added project-aware renaming for statically imported private top-level functions and classes, including relative imports and module aliases.
-- Kept private class methods and private function parameters unchanged in multi-file builds; disabled project-wide private renaming when reflection is detected.
+- Kept private class methods and private function parameters unchanged in multi-file builds; disabled project-wide private renaming when reflection is detected or the input root is a package.
 - Added a VM2 compatibility preflight to `satanobf check --runtime vm2`, with a diagnostic for each incompatible source file.
 - Added `--verify` to syntax-check generated Python loaders and confirm required native artifacts exist without executing user code.
 - Added optional JSON build reports with per-file sizes, transformation counts, warnings, and artifact paths.

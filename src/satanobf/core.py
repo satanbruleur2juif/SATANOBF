@@ -359,7 +359,12 @@ def obfuscate_project(input_path: PathLike, output_dir: PathLike, *,
             module_paths.setdefault(module, []).append(source)
 
     reflection_warning = None
-    if selected.rename_private:
+    if selected.rename_private and (root / "__init__.py").is_file():
+        reflection_warning = (
+            "Project-wide private renaming was skipped because the input root is a "
+            "package and its import name cannot be inferred safely."
+        )
+    elif selected.rename_private:
         for source in files:
             try:
                 inspector = _ProjectReflectionInspector()

@@ -52,7 +52,7 @@ AES-GCM authenticates the payload, but the decryption key is included in the off
 
 ## Private symbol pass
 
-The opt-in `--rename-private` pass changes underscore-prefixed top-level function/class definitions and their internal direct references. In a project build, static `from module import _private` imports and `module._private` references are rewritten when the imported module is part of the project. Project builds leave private class method names and private function parameter names unchanged because instance types and dynamic `**kwargs` values cannot be proven safely across arbitrary modules. A reflection scan disables project-wide private renaming if dynamic name access is present. External imports and dynamic lookups are not rewritten.
+The opt-in `--rename-private` pass changes underscore-prefixed top-level function/class definitions and their internal direct references. In a project build, static `from module import _private` imports and `module._private` references are rewritten when the imported module is part of the project. Project builds leave private class method names and private function parameter names unchanged because instance types and dynamic `**kwargs` values cannot be proven safely across arbitrary modules. A reflection scan disables project-wide private renaming if dynamic name access is present; a root-level package is also skipped because its import name cannot be inferred from its contents alone. External imports and dynamic lookups are not rewritten.
 
 ## Runtime boundary
 
