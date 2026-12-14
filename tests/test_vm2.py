@@ -456,3 +456,33 @@ def test_svm2_rejects_try_finally_and_unsupported_class_features():
         compile_source("@decorator\nclass Example:\n    pass\n")
     with pytest.raises(VM2CompileError, match="Zero-argument super"):
         compile_source("class Example:\n    def method(self):\n        return super()\n")
+
+
+
+def test_svm2_loader_embeds_optional_ed25519_runtime_signature(tmp_path: Path):
+    from satanobf.licensing import generate_keypair, sign_runtime_hash
+
+    private_key = tmp_path / "runtime-private.pem"
+    public_key_path = tmp_path / "runtime-public.pem"
+    generate_keypair(private_key, public_key_path)
+    digest = "a" * 64
+    public_key, signature = sign_runtime_hash(digest, private_key)
+    loader = render_vm2_loader(
+        create_vm2_payload("RESULT = 42\\n"),
+        "_satanobf_vm2.pyd",
+        digest,
+        runtime_public_key=public_key,
+        runtime_signature=signature,
+    )
+    assert "_sigkey.verify(" in loader
+    assert "Ed25519PublicKey" in loader
+
+
+def test_svm2_loader_rejects_incomplete_runtime_signature():
+    with pytest.raises(ValueError, match="requires both"):
+        render_vm2_loader(
+            create_vm2_payload("RESULT = 42\\n"),
+            "_satanobf_vm2.pyd",
+            "a" * 64,
+            runtime_public_key=bytes((0,)) * 32,
+        )
