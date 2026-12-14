@@ -42,36 +42,43 @@ def build_cython_module(
     else:
         optimization_flags = (["-O0"], ["-O1"], ["-O2"], ["-O3"])[optimization]
 
+    original_cwd = Path.cwd()
     with tempfile.TemporaryDirectory(prefix="satanobf-cython-") as temp_name:
         temp = Path(temp_name)
-        source_file = temp / f"{module_name}.py"
-        source_file.write_text(source, encoding="utf-8")
-        extension = Extension(
-            module_name,
-            [str(source_file)],
-            extra_compile_args=optimization_flags,
-        )
-        extensions = cythonize(
-            [extension],
-            compiler_directives={
-                "language_level": 3,
-                "binding": True,
-                "embedsignature": False,
-                "emit_code_comments": False,
-            },
-            quiet=True,
-            force=True,
-        )
-        distribution = Distribution({
-            "name": f"satanobf-protected-{module_name}",
-            "ext_modules": extensions,
-        })
-        command = distribution.get_command_obj("build_ext")
-        command.build_lib = str(destination)
-        command.build_temp = str(temp / "build")
-        command.debug = optimization == 0
-        command.force = True
-        distribution.run_command("build_ext")
+        try:
+            # Relative source/build paths keep MSVC from mirroring long absolute
+            # temporary paths into its object and import-library locations.
+            os.chdir(temp)
+            source_file = Path(f"{module_name}.py")
+            source_file.write_text(source, encoding="utf-8")
+            extension = Extension(
+                module_name,
+                [source_file.name],
+                extra_compile_args=optimization_flags,
+            )
+            extensions = cythonize(
+                [extension],
+                compiler_directives={
+                    "language_level": 3,
+                    "binding": True,
+                    "embedsignature": False,
+                    "emit_code_comments": False,
+                },
+                build_dir="cython-generated",
+                quiet=True,
+                force=True,
+            )
+            distribution = Distribution({
+                "name": f"satanobf-protected-{module_name}",
+                "ext_modules": extensions,
+            })
+            command = distribution.get_command_obj("build_ext")
+            command.build_lib = str(destination)
+            command.build_temp = "build"
+            command.force = True
+            distribution.run_command("build_ext")
+        finally:
+            os.chdir(original_cwd)
 
     binary = destination / f"{module_name}{suffix}"
     if not binary.is_file() or binary.stat().st_size == 0:
