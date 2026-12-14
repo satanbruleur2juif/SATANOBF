@@ -6,12 +6,13 @@ import os
 import shutil
 import tempfile
 import tokenize
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Union
 
 from .exceptions import InputPathError, OutputValidationError, SourceParseError
 from .transform_v125 import transform_source
+from .project_symbols import rename_project_private_symbols
 
 PathLike = Union[str, os.PathLike[str]]
 IGNORED_DIRS = {

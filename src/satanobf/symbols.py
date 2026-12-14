@@ -12,7 +12,7 @@ from typing import Dict, List, Set, Tuple
 
 _REFLECTION_CALLS = {
     "eval", "exec", "getattr", "setattr", "hasattr", "delattr",
-    "locals", "globals", "vars",
+    "locals", "globals", "vars", "__import__", "import_module",
 }
 _REFLECTION_ATTRS = {
     "__dict__", "__name__", "__qualname__", "__annotations__",
@@ -25,10 +25,18 @@ class _ReflectionInspector(ast.NodeVisitor):
         self.reasons: List[str] = []
 
     def visit_Call(self, node: ast.Call) -> None:
+        dynamic_import = (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "import_module"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "importlib"
+        )
         if isinstance(node.func, ast.Name) and node.func.id in _REFLECTION_CALLS:
             reason = f"dynamic/reflection call {node.func.id}()"
             if reason not in self.reasons:
                 self.reasons.append(reason)
+        elif dynamic_import and "dynamic importlib.import_module() call" not in self.reasons:
+            self.reasons.append("dynamic importlib.import_module() call")
         self.generic_visit(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
@@ -124,8 +132,16 @@ def _contains_unsupported_argument_scope(node: ast.AST) -> bool:
 
 
 class PrivateSymbolRenamer(ast.NodeTransformer):
-    def __init__(self, tree: ast.Module) -> None:
+    def __init__(
+        self,
+        tree: ast.Module,
+        *,
+        rename_methods: bool = True,
+        rename_module_symbols: bool = True,
+    ) -> None:
         self.tree = tree
+        self.rename_methods = rename_methods
+        self.rename_module_symbols = rename_module_symbols
         self.token = secrets.token_hex(4)
         self.counter = 0
         self.used: Set[str] = set()
@@ -170,12 +186,18 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
         return name.startswith("_") and not name.startswith("__")
 
     def plan(self) -> None:
-        for node in self.tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if self._private(node.name) and node.name not in self.imported:
-                    self.module_names[node.name] = self._new_name()
+        if self.rename_module_symbols:
+            for node in self.tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    if self._private(node.name) and node.name not in self.imported:
+                        self.module_names[node.name] = self._new_name()
 
-        for node in self.tree.body:
+        if not self.rename_methods:
+            candidates = []
+        else:
+            candidates = [node for node in self.tree.body if isinstance(node, ast.ClassDef)]
+
+        for node in candidates:
             if not isinstance(node, ast.ClassDef):
                 continue
             methods: Dict[str, str] = {}
