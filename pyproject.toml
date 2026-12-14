@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satanobf"
-version = "1.5.0"
+version = "1.6.0"
 description = "AST-based Python source obfuscator with an optional native runtime"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "SATANOBF contributors" }]
 keywords = ["python", "obfuscation", "ast", "code-protection"]
-dependencies = ["setuptools>=68"]
+dependencies = ["setuptools>=68", "cryptography>=41"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",

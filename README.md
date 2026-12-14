@@ -1,4 +1,4 @@
-# SATANOBF 1.5.0
+# SATANOBF 1.6.0
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
 
@@ -22,23 +22,23 @@ satanobf obfuscate .\main.py --level 5 --runtime python -o .\dist
 
 ## Native VM bootstrap
 
-VM mode keeps the output file as `.py`. The loader uses a compact bootstrap pattern inspired by native-runtime protectors: it checks the exact companion runtime and then makes one call to `__satanobf__(__name__, __file__, blob)`.
+VM mode keeps the entrypoint as a .py loader and stores the original code object as an AES-256-GCM encrypted payload.
 
 ~~~powershell
-satanobf obfuscate .\main.py --level 5 --runtime vm --xor --pack zlib --anti-tamper -o .\dist
+satanobf obfuscate .\main.py --level 5 --rename-private --runtime vm --pack zlib -o .\dist
 ~~~
 
 Expected output:
 
 - `dist\main.py` — Python bootstrap with a binary byte-array payload.
 - `dist\_satanobf_vm.cp314-win_amd64.pyd` — native runtime for the active Python 3.14 x64 installation (the exact filename varies).
-- `dist\_satanobf_vm.cp314-win_amd64.pyd.sha256` — checksum sidecar for runtime reuse.
 
-The bootstrap stores a versioned binary container with a magic value, flags, a random nonce, per-payload seed, integrity metadata, and the packed payload. It does not use Base64. The XOR stream uses domain-separated BLAKE2s derivation, a nonce, and a 64-bit block counter. Zlib compression happens before the XOR transform.
 
-The runtime enforces a 64 MiB packed-payload limit and a 128 MiB unpacked-payload limit. It rejects malformed headers, unsupported flags, truncated compressed streams, trailing compressed data, invalid integrity tags, and mismatched SHA-256 digests. The generated bootstrap also hashes the exact adjacent .pyd before loading it. If a previously present runtime has no valid sidecar, SATANOBF does not silently reuse it: it rebuilds the extension from packaged C source. On Windows this needs compatible Microsoft C++ Build Tools.
+AES-256-GCM encrypts the marshalled Python code object. The loader contains only the ciphertext as byte values (base 256); the decryption key is stored as masked byte values and decoded through short generated names such as v1 and v2. Zlib compression is applied before encryption when the zlib pack mode is selected.
 
-You can download the `.pyd` and matching `.pyd.sha256` assets from the GitHub Release. Keep them together and extract both beside the generated loader before running it.
+The loader authenticates and decrypts the payload with AES-GCM, applies bounded decompression, and then passes the marshalled code object to the native CPython runtime. The companion .pyd is checked against an integrity digest embedded directly in the .py loader. SATANOBF does not create .sha256 sidecars or a SHA256SUMS.txt release asset. Existing native runtimes are reused only after the current interpreter loads the required native entrypoint; otherwise SATANOBF rebuilds the extension from packaged C source. On Windows this needs compatible Microsoft C++ Build Tools.
+
+
 
 ~~~powershell
 satanobf build-runtime --kind vm -o .\runtime
@@ -46,7 +46,7 @@ satanobf build-runtime --kind native -o .\runtime
 satanobf build-runtime --kind both -o .\runtime
 ~~~
 
-The binary format is experimental and tied to CPython's `marshal` format. The extension delegates the code object to CPython's own VM; it is not a new Python interpreter. The seed and integrity metadata ship in the loader, so a determined analyst can recover the payload and recompute local checks. The SHA-256 values and BLAKE2s tag provide integrity/tamper evidence against accidental or unsophisticated changes, not a cryptographic guarantee against an attacker who can modify both the loader and runtime.
+The VM mode still executes marshalled code objects using CPython's VM and remains specific to the target CPython version and platform. The AES-GCM key must be present in the offline loader, so an analyst who controls the client machine can recover it. Masking the key and using short variable names deter casual inspection but do not provide secrecy against a determined reverse engineer.
 
 ## Levels
 
@@ -90,11 +90,11 @@ python -m pip install -e ".[dev]"
 python -m pytest
 ~~~
 
-The tests cover AST transformations, runtime decoding, native extension builds, VM payload execution, integrity failures, runtime-file verification, and checksum sidecars.
+The tests cover AST transformations, runtime decoding, native extension builds, AES-GCM VM payload execution, decryption failures, inline runtime verification, and signed-license validation.
 
 ## Limitations and responsible use
 
-Obfuscation raises the effort required for casual inspection; it is not encryption and cannot make client-side code impossible to recover. Do not use anti-tamper checks to conceal harmful behavior or interfere with a user's system. Keep clean source backups and test each build with its exact target Python interpreter. Use SATANOBF only on code you own or are authorized to modify and distribute.
+Standard source obfuscation raises the effort required for casual inspection. VM mode adds AES-256-GCM encryption, but its decryption key remains in the client-side loader and can be recovered by someone who controls the machine. Neither mode makes client-side code impossible to recover.
 
 ## License
 

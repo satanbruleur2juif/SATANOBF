@@ -248,86 +248,120 @@ def verify_license(
     return payload
 
 
+def _bytes_literal(value: bytes) -> str:
+    if not value:
+        return "bytes()"
+    return "bytes((" + ", ".join(str(byte) for byte in value) + "))"
+
+
+def _text_literal(value: str) -> str:
+    return _bytes_literal(value.encode("ascii")) + ".decode()"
+
+
 def render_license_guard(
     public_key: bytes,
     *,
     license_filename: str = "SATANOBF.license",
     product: str = "SATANOBF protected script",
+    entrypoint: str = "v1",
 ) -> str:
-    """Create an inline guard; only the publisher's public key is embedded."""
     if len(public_key) != 32:
-        raise LicenseError("Embedded Ed25519 public key must be 32 bytes.")
+        raise LicenseError("Invalid embedded verification material.")
     if not license_filename or Path(license_filename).name != license_filename:
         raise LicenseError("License filename must be a plain filename beside the script.")
+    if not entrypoint.isidentifier():
+        raise LicenseError("Invalid generated entrypoint identifier.")
 
     import secrets
-    fn = f"_satanobf_license_check_{secrets.token_hex(4)}"
-    return f'''
-def {fn}():
-    import base64 as _sl_b64
-    import hashlib as _sl_hash
-    import hmac as _sl_hmac
-    import json as _sl_json
-    import os as _sl_os
-    import platform as _sl_platform
-    import sys as _sl_sys
-    import uuid as _sl_uuid
-    from datetime import datetime as _sl_datetime, timezone as _sl_timezone
-    from pathlib import Path as _sl_path
-    try:
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey as _sl_ed25519
-    except ImportError as _sl_error:
-        raise RuntimeError("This protected script requires: python -m pip install cryptography") from _sl_error
 
-    def _sl_machine_id():
-        _raw = ""
-        if _sl_os.name == "nt":
-            try:
-                import winreg as _sl_winreg
-                with _sl_winreg.OpenKey(_sl_winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as _sl_key:
-                    _raw = str(_sl_winreg.QueryValueEx(_sl_key, "MachineGuid")[0])
-            except (OSError, ImportError):
-                _raw = ""
-        elif _sl_sys.platform.startswith("linux"):
-            for _candidate in (_sl_path("/etc/machine-id"), _sl_path("/var/lib/dbus/machine-id")):
-                try:
-                    _raw = _candidate.read_text(encoding="ascii").strip()
-                except (OSError, UnicodeError):
-                    continue
-                if _raw:
-                    break
-        if not _raw:
-            _raw = f"{{_sl_platform.node()}}|{{_sl_uuid.getnode():012x}}"
-        _material = f"{{_sl_platform.system()}}|{{_sl_platform.machine()}}|{{_raw.strip().lower()}}".encode("utf-8", "surrogatepass")
-        return _sl_hash.sha256(b"SATANOBF-MACHINE-V1\\0" + _material).hexdigest()
+    mask = secrets.randbelow(255) + 1
+    hidden = bytes(value ^ mask for value in public_key)
+    importlib_name = _text_literal("importlib")
+    crypto_module = _text_literal(
+        "cryptography.hazmat.primitives.asymmetric.ed25519"
+    )
+    verify_type = _text_literal("Ed25519PublicKey")
+    base64_module = _text_literal("base64")
+    json_module = _text_literal("json")
+    hmac_module = _text_literal("hmac")
+    hashlib_module = _text_literal("hashlib")
+    os_module = _text_literal("os")
+    platform_module = _text_literal("platform")
+    sys_module = _text_literal("sys")
+    uuid_module = _text_literal("uuid")
+    datetime_module = _text_literal("datetime")
+    pathlib_module = _text_literal("pathlib")
+    machine_registry = _text_literal(r"SOFTWARE\Microsoft\Cryptography")
+    machine_path_one = _text_literal("/etc/machine-id")
+    machine_path_two = _text_literal("/var/lib/dbus/machine-id")
+    schema_literal = repr(SCHEMA)
+    machine_prefix_literal = _bytes_literal(b"SATANOBF-MACHINE-V1" + bytes((0,)))
+    hash_name_literal = _text_literal("sha256")
+    hex_name_literal = _text_literal("hexdigest")
 
-    _license_path = _sl_path(__file__).resolve().with_name({license_filename!r})
-    if _license_path.is_symlink() or not _license_path.is_file() or _license_path.stat().st_size > 65536:
-        raise RuntimeError("SATANOBF license file is missing or invalid.")
-    try:
-        _document = _sl_json.loads(_license_path.read_text(encoding="utf-8"))
-        _payload = _document["payload"]
-        _signature = _sl_b64.b64decode(_document["signature"], validate=True)
-        _public = _sl_ed25519.from_public_bytes(bytes.fromhex({public_key.hex()!r}))
-        _canonical = _sl_json.dumps(_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
-        _public.verify(_signature, _canonical)
-        if _payload.get("schema") != {SCHEMA!r} or _payload.get("product") != {product!r}:
-            raise ValueError("License product does not match.")
-        _now = _sl_datetime.now(_sl_timezone.utc)
-        _issued = _sl_datetime.fromisoformat(str(_payload["issued_at"]).replace("Z", "+00:00"))
-        if _issued.tzinfo is None or _issued > _now.replace(microsecond=0):
-            raise ValueError("Invalid license issue date.")
-        _expires = _payload.get("expires_at")
-        if _expires:
-            _expiry = _sl_datetime.fromisoformat(str(_expires).replace("Z", "+00:00"))
-            if _expiry.tzinfo is None or _now >= _expiry:
-                raise ValueError("License expired.")
-        _bound = _payload.get("machine_id")
-        if _bound and not _sl_hmac.compare_digest(str(_bound), _sl_machine_id()):
-            raise ValueError("License machine does not match.")
-    except Exception as _sl_error:
-        raise RuntimeError("SATANOBF license verification failed: " + str(_sl_error)) from _sl_error
-
-{fn}()
-
-'''.lstrip()
+    lines = [
+        f"def {entrypoint}():",
+        f"    v1 = __import__({importlib_name})",
+        f"    v2 = v1.import_module({crypto_module})",
+        f"    v3 = getattr(v2, {verify_type})",
+        f"    v4 = bytes((v6 ^ {mask} for v6 in {_bytes_literal(hidden)}))",
+        "    v5 = v3.from_public_bytes(v4)",
+        f"    v7 = v1.import_module({base64_module})",
+        f"    v8 = v1.import_module({json_module})",
+        f"    v9 = v1.import_module({hmac_module})",
+        f"    v10 = v1.import_module({hashlib_module})",
+        f"    v11 = v1.import_module({os_module})",
+        f"    v12 = v1.import_module({platform_module})",
+        f"    v13 = v1.import_module({sys_module})",
+        f"    v14 = v1.import_module({uuid_module})",
+        f"    v15 = v1.import_module({datetime_module})",
+        f"    v16 = v1.import_module({pathlib_module}).Path",
+        "    def v27():",
+        "        v29 = ''",
+        "        if v11.name == 'nt':",
+        "            try:",
+        "                v30 = v1.import_module('winreg')",
+        f"                with v30.OpenKey(v30.HKEY_LOCAL_MACHINE, {machine_registry}) as v31:",
+        "                    v29 = str(v30.QueryValueEx(v31, 'MachineGuid')[0])",
+        "            except (OSError, ImportError):",
+        "                v29 = ''",
+        "        elif v13.platform.startswith('linux'):",
+        f"            for v32 in (v16({machine_path_one}), v16({machine_path_two})):",
+        "                try:",
+        "                    v29 = v32.read_text(encoding='ascii').strip()",
+        "                except (OSError, UnicodeError):",
+        "                    continue",
+        "                if v29:",
+        "                    break",
+        "        if not v29:",
+        "            v29 = str(v12.node()) + '|' + format(v14.getnode(), '012x')",
+        "        v33 = (str(v12.system()) + '|' + str(v12.machine()) + '|' + v29.strip().lower()).encode('utf-8', 'surrogatepass')",
+        f"        return getattr(getattr(v10, {hash_name_literal})({machine_prefix_literal} + v33), {hex_name_literal})()",
+        f"    v17 = v16(__file__).resolve().with_name({license_filename!r})",
+        "    if v17.is_symlink() or not v17.is_file() or v17.stat().st_size > 65536:",
+        "        raise RuntimeError('Activation file unavailable')",
+        "    try:",
+        "        v18 = v8.loads(v17.read_text(encoding='utf-8'))",
+        "        v19 = v18['payload']",
+        "        v20 = v7.b64decode(v18['signature'], validate=True)",
+        "        v21 = v8.dumps(v19, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('utf-8')",
+        "        v5.verify(v20, v21)",
+        f"        if v19.get('schema') != {schema_literal} or v19.get('product') != {product!r}:",
+        "            raise ValueError('Activation does not match')",
+        "        v22 = v15.datetime.now(v15.timezone.utc)",
+        "        v23 = v15.datetime.fromisoformat(str(v19['issued_at']).replace('Z', '+00:00'))",
+        "        if v23.tzinfo is None or v23 > v22.replace(microsecond=0):",
+        "            raise ValueError('Activation date invalid')",
+        "        v24 = v19.get('expires_at')",
+        "        if v24:",
+        "            v25 = v15.datetime.fromisoformat(str(v24).replace('Z', '+00:00'))",
+        "            if v25.tzinfo is None or v22 >= v25:",
+        "                raise ValueError('Activation expired')",
+        "        v26 = v19.get('machine_id')",
+        "        if v26 and not v9.compare_digest(str(v26), v27()):",
+        "            raise ValueError('Activation machine mismatch')",
+        "    except Exception as v28:",
+        "        raise RuntimeError('Activation verification failed') from v28",
+        f"{entrypoint}()",
+    ]
+    return "\n".join(lines) + "\n"

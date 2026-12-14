@@ -16,7 +16,7 @@ def test_cli_levels_create_transformed_output(tmp_path: Path):
 
 def test_cli_info(capsys):
     assert main(["info"]) == 0
-    assert "1.5.0" in capsys.readouterr().out
+    assert "1.6.0" in capsys.readouterr().out
 
 
 def test_cli_default_level_three_encodes_literals(tmp_path: Path):

@@ -7,6 +7,7 @@ import os
 import py_compile
 import shutil
 import sys
+import tempfile
 import tokenize
 from pathlib import Path
 from typing import Optional, Sequence
@@ -49,12 +50,8 @@ def _build_parser() -> argparse.ArgumentParser:
     obf.add_argument("--numbers", action="store_true", help="Force integer encoding on.")
     obf.add_argument("--runtime", choices=("python", "native", "vm", "none"), default="python",
                      help="python/native = literal decoder; vm = .py loader plus native CPython-VM launcher (.pyd on Windows).")
-    obf.add_argument("--xor", action=argparse.BooleanOptionalAction, default=True,
-                     help="Enable per-build BLAKE2s-derived XOR stream for VM payloads (default: enabled).")
     obf.add_argument("--pack", choices=("zlib", "none"), default="zlib",
                      help="Compress VM bytecode before storing it as byte values (default: zlib).")
-    obf.add_argument("--anti-tamper", action=argparse.BooleanOptionalAction, default=True,
-                     help="Verify the VM payload SHA-256 digest at load time (default: enabled).")
     obf.add_argument("--pyc", action="store_true", help="Also compile output to ordinary Python bytecode (.pyc).")
     obf.add_argument("--map-file", type=Path, help="Write the private reverse-name mapping JSON.")
     obf.add_argument("--copy-data", action="store_true", help="Copy non-Python data files (opt-in).")
@@ -197,9 +194,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             payload = create_vm_payload(
                 result.code,
                 str(args.input),
-                xor_enabled=args.xor,
                 compressed=args.pack == "zlib",
-                anti_tamper=args.anti_tamper,
             )
             destination.parent.mkdir(parents=True, exist_ok=True)
             vm_runtime_file = build_vm_runtime(output_root)
@@ -234,17 +229,45 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
         if args.pyc:
             print(f"Compiled: {_compile_pyc(destination)}")
     elif args.input.is_dir():
-        if args.runtime == "vm":
-            raise SatanObfError(
-                "The VM mode currently supports one .py file per invocation. "
-                "Use the normal runtime for a multi-file project."
-            )
         output_root = args.output
-        results = obfuscate_project(args.input, output_root, options=selected)
-        print(f"Created {len(results)} Python file(s) in: {output_root}")
-        if args.pyc:
-            for relative in sorted(results):
-                print(f"Compiled: {_compile_pyc(output_root / relative)}")
+        if args.runtime == "vm":
+            project_root = args.input.resolve()
+            resolved_output = output_root.resolve()
+            if resolved_output == project_root or resolved_output.is_relative_to(project_root):
+                raise SatanObfError(
+                    "For VM project output, choose a directory outside the input project."
+                )
+            with tempfile.TemporaryDirectory(prefix="satanobf-project-") as stage_name:
+                results = obfuscate_project(
+                    args.input, Path(stage_name), options=selected
+                )
+            vm_runtime_file = build_vm_runtime(output_root)
+            runtime_sha256 = hashlib.sha256(vm_runtime_file.read_bytes()).hexdigest()
+            for relative, result in sorted(results.items()):
+                destination = output_root / Path(relative)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                runtime_relative = os.path.relpath(
+                    vm_runtime_file, destination.parent
+                ).replace(os.sep, "/")
+                payload = create_vm_payload(
+                    result.code,
+                    relative,
+                    compressed=args.pack == "zlib",
+                )
+                loader = render_vm_loader(
+                    payload, runtime_relative, runtime_sha256
+                )
+                destination.write_text(loader, encoding="utf-8")
+                print(f"Created encrypted loader: {destination}")
+                if args.pyc:
+                    print(f"Compiled: {_compile_pyc(destination)}")
+            print(f"Created {len(results)} encrypted Python file(s) using one native runtime in: {output_root}")
+        else:
+            results = obfuscate_project(args.input, output_root, options=selected)
+            print(f"Created {len(results)} Python file(s) in: {output_root}")
+            if args.pyc:
+                for relative in sorted(results):
+                    print(f"Compiled: {_compile_pyc(output_root / relative)}")
         if args.copy_data:
             print(f"Copied {copy_project_data(args.input, output_root)} non-Python data file(s).")
     else:
@@ -254,8 +277,8 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
         if vm_runtime_file is None:
             raise RuntimeError("VM runtime was not built.")
         print(f"Native VM runtime: {vm_runtime_file}")
-        print("Integrity checks: runtime SHA-256 + payload BLAKE2s tag and SHA-256 digest.")
-        print("Note: client-side integrity checks deter casual changes; they are not a publisher signature.")
+        print("Payload: AES-256-GCM authenticated encryption; decryption key is embedded in an obfuscated form.")
+        print("Runtime verification is embedded in the loader; no checksum sidecar is generated.")
     elif args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers)):
         runtime_file = _copy_runtime_helper(output_root)
         print(f"Runtime: {runtime_file}")
@@ -331,7 +354,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "info":
             print(f"SATANOBF {__version__}")
             print("Levels: 1=rename locals, 2=+BLAKE2s-derived XOR strings, 3=+XOR integers, 4=+2 seed-derivation rounds and aliases, 5=+3 rounds.")
-            print("VM mode: .py byte loader + native _satanobf_vm extension; CPython-version-specific marshal bytecode.")
+            print("VM mode: AES-256-GCM encrypted .py payload + one reusable native CPython-VM launcher for a single file or full project.")
             print("Runtime: python/native literal decoder, or vm mode with a CPython-VM launcher compiled as .pyd on Windows.")
             print("Built-in aliasing is conservative and skips names shadowed anywhere in the module.")
             print("Private renaming: --rename-private renames underscore-prefixed definitions and supported internal call sites; public names stay stable.")

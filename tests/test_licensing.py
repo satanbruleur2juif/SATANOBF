@@ -63,7 +63,7 @@ def test_license_detects_payload_tampering(tmp_path: Path):
         verify_license(license_file, public_key)
 
 
-def test_generated_guard_verifies_license_at_execution(tmp_path: Path, monkeypatch):
+def test_generated_guard_verifies_license_and_masks_verification_material(tmp_path: Path, monkeypatch):
     private_key, public_key = tmp_path / "private.pem", tmp_path / "public.pem"
     license_file = tmp_path / "SATANOBF.license"
     generate_keypair(private_key, public_key)
@@ -73,7 +73,15 @@ def test_generated_guard_verifies_license_at_execution(tmp_path: Path, monkeypat
     )
     from satanobf.licensing import load_public_key
 
-    guard = render_license_guard(load_public_key(public_key), product="guard-test")
+    guard = render_license_guard(
+        load_public_key(public_key),
+        product="guard-test",
+        entrypoint="v1",
+    )
+    assert "public_key" not in guard.lower()
+    assert "Ed25519PublicKey" not in guard
+    assert "#" not in guard
+    assert "def v1():" in guard
     script = tmp_path / "protected.py"
     script.write_text(guard + "\nVALUE = 42\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)

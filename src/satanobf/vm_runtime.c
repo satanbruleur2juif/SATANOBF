@@ -463,7 +463,62 @@ static PyObject *satanobf_vm_run(PyObject *self, PyObject *args) {
     return satanobf_execute(args);
 }
 
+
+static PyObject *satanobf_exec_marshaled(PyObject *self, PyObject *args) {
+    (void)self;
+    PyObject *name_obj = NULL, *file_obj = NULL, *plain_obj = NULL;
+    if (!PyArg_ParseTuple(args, "OOO:__satanobf_exec__",
+                          &name_obj, &file_obj, &plain_obj)) {
+        return NULL;
+    }
+    if (!PyUnicode_Check(name_obj) || !PyUnicode_Check(file_obj) ||
+        !PyBytes_Check(plain_obj)) {
+        PyErr_SetString(PyExc_TypeError,
+                        "__satanobf_exec__ expects (str name, str file, bytes code)");
+        return NULL;
+    }
+    if (PyBytes_GET_SIZE(plain_obj) > SOBF_MAX_PLAIN_SIZE) {
+        PyErr_SetString(PyExc_ValueError, "SATANOBF code object exceeds the size limit");
+        return NULL;
+    }
+
+    PyObject *globals_obj = satanobf_current_globals();
+    if (globals_obj == NULL) return NULL;
+
+    PyObject *marshal = PyImport_ImportModule("marshal");
+    if (marshal == NULL) {
+        Py_DECREF(globals_obj);
+        return NULL;
+    }
+    PyObject *loads = PyObject_GetAttrString(marshal, "loads");
+    Py_DECREF(marshal);
+    if (loads == NULL) {
+        Py_DECREF(globals_obj);
+        return NULL;
+    }
+    PyObject *code = PyObject_CallFunctionObjArgs(loads, plain_obj, NULL);
+    Py_DECREF(loads);
+    if (code == NULL) {
+        Py_DECREF(globals_obj);
+        return NULL;
+    }
+    if (!PyCode_Check(code)) {
+        Py_DECREF(code);
+        Py_DECREF(globals_obj);
+        PyErr_SetString(PyExc_TypeError,
+                        "SATANOBF payload does not contain a CPython code object");
+        return NULL;
+    }
+
+    PyObject *result = PyEval_EvalCode(code, globals_obj, globals_obj);
+    Py_DECREF(code);
+    Py_DECREF(globals_obj);
+    return result;
+}
+
 static PyMethodDef SatanObfVMMethods[] = {
+    {"__satanobf_exec__", satanobf_exec_marshaled, METH_VARARGS,
+     "Execute an authenticated, already-decrypted SATANOBF code object."},
     {"__satanobf__", satanobf_vm_run, METH_VARARGS,
      "Verify, decode, unpack, and execute a SATANOBF binary payload."},
     {"run", satanobf_vm_run, METH_VARARGS,

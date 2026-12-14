@@ -281,10 +281,18 @@ def transform_source(
     helpers: List[str] = []
     runtime_used = False
     if license_public_key is not None:
+        occupied = {
+            node.id for node in ast.walk(tree) if isinstance(node, ast.Name)
+        }
+        occupied.update(aliases.values())
+        guard_index = 1
+        while f"v{guard_index}" in occupied:
+            guard_index += 1
         helpers.append(render_license_guard(
             license_public_key,
             license_filename=license_file_name,
             product=license_product,
+            entrypoint=f"v{guard_index}",
         ))
 
     if encode_strings:

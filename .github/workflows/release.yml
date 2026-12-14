@@ -89,11 +89,11 @@ jobs:
         run: python -m pytest
       - name: Build native runtimes
         run: python -m satanobf build-runtime --kind both --output runtime-dist
-      - name: Upload native runtimes and checksum sidecars
+      - name: Upload native runtimes
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: satanobf-runtime-windows-py${{ matrix.python-version }}
-          path: runtime-dist/*
+          path: runtime-dist/*.pyd
           if-no-files-found: error
 
   publish:
@@ -111,14 +111,13 @@ jobs:
           pattern: satanobf-runtime-windows-py*
           path: release-assets
           merge-multiple: true
-      - name: Collect native extensions and write checksums
+      - name: Collect native extensions
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-files
-          find release-assets -type f \( -name '*.pyd' -o -name '*.pyd.sha256' \) -exec cp {} release-files/ \;
+          find release-assets -type f -name '*.pyd' -exec cp {} release-files/ \;
           test -n "$(find release-files -type f -name '*.pyd' -print -quit)"
-          (cd release-files && sha256sum ./*.pyd > SHA256SUMS.txt)
           ls -lah release-files
       - name: Create GitHub Release with runtime binaries
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
@@ -129,8 +128,6 @@ jobs:
           generate_release_notes: true
           files: |
             release-files/*.pyd
-            release-files/*.pyd.sha256
-            release-files/SHA256SUMS.txt
           fail_on_unmatched_files: true
           make_latest: true
         env:
