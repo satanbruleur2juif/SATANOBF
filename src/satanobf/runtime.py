@@ -37,5 +37,13 @@ def decode_int(data: Union[bytes, Tuple[int, ...]], seed: Union[bytes, Tuple[int
     return int.from_bytes(xor_bytes(data, seed), "big", signed=False)
 
 
+def decode_bytes(data: Union[bytes, Tuple[int, ...]], seed: Union[bytes, Tuple[int, ...]]) -> bytes:
+    return xor_bytes(data, seed)
+
+
+def decode_float(data: Union[bytes, Tuple[int, ...]], seed: Union[bytes, Tuple[int, ...]]) -> float:
+    return float.fromhex(xor_bytes(data, seed).decode("ascii"))
+
+
 def native_available() -> bool:
     return _native_xor_bytes is not None

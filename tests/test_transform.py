@@ -97,3 +97,48 @@ def test_negative_zero_and_large_integer_values_survive_encoding():
     assert scope["NEGATIVE"] == -91
     assert scope["ZERO"] == 0
     assert scope["LARGE"] == 2 ** 80 + 7
+
+
+
+def test_bytes_literals_decode_at_runtime():
+    source = "PAYLOAD = b'\\x00\\xffprivate-bytes'\\n"
+    result = obfuscate_source(source, options=ObfuscationOptions(encode_bytes=True))
+    assert "private-bytes" not in result.code
+    assert execute(result.code)["PAYLOAD"] == b"\\x00\\xffprivate-bytes"
+
+
+def test_float_literals_decode_without_precision_loss():
+    source = "VALUE = 0.1\\nNEGATIVE_ZERO = -0.0\\n"
+    result = obfuscate_source(
+        source,
+        options=ObfuscationOptions(encode_floats=True, use_runtime=False, encoding_rounds=3),
+    )
+    scope = execute(result.code)
+    assert scope["VALUE"].hex() == 0.1.hex()
+    assert scope["NEGATIVE_ZERO"].hex() == (-0.0).hex()
+
+
+def test_additional_literals_use_portable_runtime():
+    source = "RAW = b'abc'\\nVALUE = 1.25\\n"
+    result = obfuscate_source(
+        source,
+        options=ObfuscationOptions(encode_bytes=True, encode_floats=True, use_runtime=True),
+    )
+    scope = execute(result.code)
+    assert scope["RAW"] == b"abc"
+    assert scope["VALUE"] == 1.25
+
+
+def test_future_annotations_preserve_bytes_and_float_annotation_constants():
+    source = (
+        "from __future__ import annotations\\n"
+        "def parse(value: b'payload' = 1.5):\\n"
+        "    return value\\n"
+    )
+    result = obfuscate_source(
+        source,
+        options=ObfuscationOptions(encode_bytes=True, encode_floats=True),
+    )
+    scope = execute(result.code)
+    assert scope["parse"].__annotations__["value"] == "b'payload'"
+    assert scope["parse"]() == 1.5

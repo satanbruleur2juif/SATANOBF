@@ -12,7 +12,7 @@ AST parsing and syntax validation
     |
     +--> optional safe built-in aliasing
     |
-    +--> optional string and integer literal encoding
+    +--> optional string, integer, bytes, and float literal encoding
     |
     v
 AST source generation and compile() validation
@@ -26,7 +26,7 @@ AST source generation and compile() validation
 output source + runtime facade + optional native extension
 ~~~
 
-## Batch command
+## Compatibility check\n\n` satanobf check <path> --runtime vm2` validates every Python file against the supported SVM2 compiler subset before obfuscation. It reports every incompatible file instead of stopping at the first one. The default `--runtime python` check validates Python syntax only.\n\n## Batch command
 
 `satanobf obfuscate-all` (alias `satanobf all`) uses the current working directory by default and processes every Python file recursively. The default output is a sibling directory, which prevents output files from being mistaken for fresh inputs on repeated runs. An alternate input can be supplied through `--directory`.
 
@@ -36,7 +36,7 @@ The opt-in --runtime vm2 path compiles source into a versioned SVM2 instruction 
 
 The native vm2_runtime.c extension parses the SVM2 payload and executes its own instruction dispatch loop using Python C-API objects. It does not deserialize CPython marshal code objects and does not call PyEval_EvalCode. It remains a CPython extension and therefore requires a build for each target Python ABI, operating system, and architecture.
 
-The first SVM2 subset includes module code, required positional/keyword functions without closures, assignments/unpacking, arithmetic, basic comparisons, booleans, if/while/for with loop-else, positional/keyword calls, common collections, attributes, indexing/slices, f-strings, and absolute imports. Local-name tables preserve Python's function-local binding behavior, and nested interpreter calls use CPython's recursion guard. Unsupported AST constructs are rejected with a line/column diagnostic. Loop breaks release their active iterator before leaving the loop, and invalid Python constructs are rejected by CPython's compiler before bytecode is emitted. Classes, exceptions, context managers, async/generators, lambdas, comprehensions, decorators, closures, relative/wildcard imports, chained comparisons, default/variadic function signatures, raise/assert, global/nonlocal, annotations, starred call arguments, dictionary unpacking, and augmented attribute/subscript assignment are outside the initial subset.
+The SVM2 instruction set supports module code, required positional/keyword functions without closures, simple classes with methods and inheritance, try/except handlers with multiple exception types and an optional else block, assignments/unpacking, arithmetic, basic comparisons, booleans, if/while/for with loop-else, positional/keyword calls, common collections, attributes, indexing/slices, f-strings, and absolute imports. Local-name tables preserve Python's function-local binding behavior, class bodies use Python-style name fallback, and nested interpreter calls use CPython's recursion guard. Unsupported AST constructs are rejected with a line/column diagnostic. Loop breaks release their active iterator before leaving the loop, and invalid Python constructs are rejected by CPython's compiler before bytecode is emitted. Finally blocks, async/generators, lambdas, comprehensions, decorators, closures, relative/wildcard imports, chained comparisons, default/variadic function signatures, global/nonlocal, annotations, starred call arguments, dictionary unpacking, zero-argument super(), class decorators/metaclasses, and augmented attribute/subscript assignment remain unsupported.
 
 AES-GCM authenticates the payload, but the decryption key is included in the offline loader and can be recovered by someone controlling the client machine. Base512 is an encoding, not encryption. SVM2 raises reverse-engineering effort; it does not provide unrecoverable client-side secrecy.
 
@@ -70,7 +70,7 @@ Built-in aliasing uses a whole-module binding scan. A built-in is only aliased w
 
 - Public APIs, class attributes, imports, and general module globals are not renamed. Private definitions and their internal arguments can be renamed with `--rename-private`.
 - Local renaming is skipped for dynamic scope access, lambdas, comprehensions, assignment expressions, pattern matching, nonlocal, frame introspection, and nested classes.
-- String and integer encoding is reversible at runtime; it is not cryptographic encryption.
+- String, integer, bytes, and float encoding is reversible at runtime; it is not cryptographic encryption.
 - The standard native runtime only accelerates literal decoding. The legacy VM runtime executes CPython-marshalled code objects. SVM2 has a custom instruction interpreter but supports only its documented Python subset.
 - The optional .pyc output is ordinary version-specific Python bytecode.
 - Comments and formatting are not preserved because source is regenerated from the AST.

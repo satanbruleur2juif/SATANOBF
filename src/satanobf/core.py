@@ -25,6 +25,8 @@ class ObfuscationOptions:
     rename_locals: bool = True
     encode_strings: bool = False
     encode_numbers: bool = False
+    encode_bytes: bool = False
+    encode_floats: bool = False
     encoding_rounds: int = 1
     use_runtime: bool = False
     rename_builtins: bool = False
@@ -50,6 +52,8 @@ def obfuscate_source(source: str, *, options: Optional[ObfuscationOptions] = Non
             rename_locals=selected.rename_locals,
             encode_strings=selected.encode_strings,
             encode_numbers=selected.encode_numbers,
+            encode_bytes=selected.encode_bytes,
+            encode_floats=selected.encode_floats,
             encoding_rounds=selected.encoding_rounds,
             use_runtime=selected.use_runtime,
             rename_builtins=selected.rename_builtins,

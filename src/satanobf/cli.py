@@ -17,7 +17,7 @@ from .core import ObfuscationOptions, obfuscate_file, obfuscate_project, obfusca
 from .exceptions import SatanObfError
 from .native import build_native_runtime, build_vm_runtime, build_vm2_runtime
 from .vm import create_vm_payload, render_vm_loader
-from .vm2 import create_vm2_payload, render_vm2_loader
+from .vm2 import VM2CompileError, compile_source as compile_vm2_source, create_vm2_payload, render_vm2_loader
 from .cython_backend import build_cython_module, protect_with_themida, render_cython_loader
 from .licensing import generate_keypair, get_machine_id, issue_license, load_public_key, verify_license
 
@@ -50,6 +50,10 @@ def _build_parser() -> argparse.ArgumentParser:
         command_parser.add_argument("--no-rename-builtins", action="store_true", help="Disable builtin aliases, including at levels 4 and 5.")
         command_parser.add_argument("--strings", action="store_true", help="Force XOR string encoding on.")
         command_parser.add_argument("--numbers", action="store_true", help="Force integer encoding on.")
+        command_parser.add_argument("--bytes", dest="encode_bytes", action="store_true",
+                                    help="Encode bytes constants.")
+        command_parser.add_argument("--floats", dest="encode_floats", action="store_true",
+                                    help="Encode floating-point constants.")
         command_parser.add_argument("--runtime", choices=("python", "native", "vm", "vm2", "none"), default="python",
                                     help="vm = legacy CPython bytecode launcher; vm2 = native SVM2 instruction interpreter (supported Python subset).")
         command_parser.add_argument("--pack", choices=("zlib", "none"), default="zlib",
@@ -89,8 +93,10 @@ def _build_parser() -> argparse.ArgumentParser:
     runtime.add_argument("--kind", choices=("native", "vm", "vm2", "both", "all"), default="native",
                          help="Build native decoder, legacy CPython VM, SVM2 interpreter, both legacy components, or all.")
 
-    check = subs.add_parser("check", help="Syntax-check Python files without modifying them.")
+    check = subs.add_parser("check", help="Check Python syntax or SVM2 compatibility without modifying files.")
     check.add_argument("input", type=Path)
+    check.add_argument("--runtime", choices=("python", "vm2"), default="python",
+                       help="Target runtime to validate (default: python).")
     lic = subs.add_parser("license", help="Create and verify offline Ed25519 licenses.")
     lic_sub = lic.add_subparsers(dest="license_command", required=True)
     lic_sub.add_parser("machine-id", help="Print this machine's hashed activation identifier.")
@@ -130,6 +136,8 @@ def _selected_options(args: argparse.Namespace) -> ObfuscationOptions:
         rename_locals=not args.no_rename_locals,
         encode_strings=(strings or args.strings) and args.runtime != "vm2",
         encode_numbers=(numbers or args.numbers) and args.runtime != "vm2",
+        encode_bytes=args.encode_bytes and args.runtime != "vm2",
+        encode_floats=args.encode_floats and args.runtime != "vm2",
         encoding_rounds=rounds,
         use_runtime=args.runtime not in {"none", "vm", "vm2"},
         rename_builtins=builtins and args.runtime != "vm2",
@@ -169,7 +177,7 @@ def _compile_pyc(source_file: Path) -> Path:
     return target
 
 
-def _check(input_path: Path) -> int:
+def _check(input_path: Path, *, runtime: str = "python") -> int:
     if not input_path.exists():
         raise SatanObfError(f"Input does not exist: {input_path}")
     files = [input_path] if input_path.is_file() else []
@@ -180,10 +188,24 @@ def _check(input_path: Path) -> int:
     files.sort()
     if not files:
         raise SatanObfError(f"No Python files found in: {input_path}")
+
+    failures = 0
     for file in files:
-        with tokenize.open(str(file)) as stream:
-            compile(stream.read(), str(file), "exec")
-    print(f"Validated {len(files)} Python file(s).")
+        try:
+            with tokenize.open(str(file)) as stream:
+                source = stream.read()
+            if runtime == "vm2":
+                compile_vm2_source(source)
+            else:
+                compile(source, str(file), "exec")
+        except (OSError, UnicodeError, SyntaxError, LookupError, VM2CompileError) as exc:
+            print(f"ERROR [{file}]: {exc}", file=sys.stderr)
+            failures += 1
+
+    if failures:
+        print(f"Found {failures} incompatible file(s) out of {len(files)}.", file=sys.stderr)
+        return 1
+    print(f"Validated {len(files)} Python file(s) for runtime '{runtime}'.")
     return 0
 
 
@@ -439,7 +461,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"Machine-bound: {'yes' if payload['machine_id'] else 'no'}")
                 return 0
         if args.command == "check":
-            return _check(args.input)
+            return _check(args.input, runtime=args.runtime)
         if args.command == "info":
             print(f"SATANOBF {__version__}")
             print("Levels: 1=rename locals, 2=+BLAKE2s-derived XOR strings, 3=+XOR integers, 4=+2 seed-derivation rounds and aliases, 5=+3 rounds.")

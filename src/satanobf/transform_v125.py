@@ -161,11 +161,15 @@ class _LiteralEncoder(ast.NodeTransformer):
         self.used = False
 
     def visit_Constant(self, node: ast.Constant) -> ast.AST:
-        expected = str if self.kind == "text" else int
-        if id(node) in self.protected or type(node.value) is not expected:
+        expected_types = {"text": str, "number": int, "bytes": bytes, "float": float}
+        if id(node) in self.protected or type(node.value) is not expected_types[self.kind]:
             return node
         if self.kind == "text":
             raw = node.value.encode("utf-8", "surrogatepass")
+        elif self.kind == "bytes":
+            raw = node.value
+        elif self.kind == "float":
+            raw = node.value.hex().encode("ascii")
         else:
             width = max(1, (node.value.bit_length() + 7) // 8)
             raw = node.value.to_bytes(width, "big", signed=False)
@@ -231,6 +235,8 @@ def transform_source(
     rename_locals: bool = True,
     encode_strings: bool = False,
     encode_numbers: bool = False,
+    encode_bytes: bool = False,
+    encode_floats: bool = False,
     encoding_rounds: int = 1,
     use_runtime: bool = False,
     rename_builtins: bool = False,
@@ -277,7 +283,9 @@ def transform_source(
             warnings.append("No built-in aliases were applied (no safe, unshadowed built-in references found).")
 
     future_annotations = _has_future_annotations(tree)
-    runtime_alias = _unique_identifier(tree, "_sbrt") if use_runtime and (encode_numbers or (encode_strings and not future_annotations)) else None
+    runtime_alias = _unique_identifier(tree, "_sbrt") if use_runtime and (
+        encode_numbers or encode_bytes or encode_floats or (encode_strings and not future_annotations)
+    ) else None
     helpers: List[str] = []
     runtime_used = False
     if license_public_key is not None:
@@ -332,6 +340,44 @@ def transform_source(
                 "    for key in reversed(keys):\n"
                 "        data = _bytes((item ^ key for item in data))\n"
                 "    return _int.from_bytes(data, 'big')\n"
+            )
+
+    if encode_bytes:
+        protected = _pattern_constant_nodes(tree)
+        if future_annotations:
+            protected |= _annotation_constant_nodes(tree)
+        encoder = _LiteralEncoder(
+            _unique_identifier(tree, "_sb_bytes"), "decode_bytes", protected,
+            encoding_rounds, runtime_alias, "bytes",
+        )
+        tree = encoder.visit(tree)
+        runtime_used = runtime_used or (encoder.used and runtime_alias is not None)
+        if encoder.used and runtime_alias is None:
+            helper = encoder.helper
+            helpers.append(
+                f"def {helper}(data, keys, _bytes=bytes):\\n"
+                "    for key in reversed(keys):\\n"
+                "        data = _bytes((item ^ key for item in data))\\n"
+                "    return data\\n"
+            )
+
+    if encode_floats:
+        protected = _pattern_constant_nodes(tree)
+        if future_annotations:
+            protected |= _annotation_constant_nodes(tree)
+        encoder = _LiteralEncoder(
+            _unique_identifier(tree, "_sb_float"), "decode_float", protected,
+            encoding_rounds, runtime_alias, "float",
+        )
+        tree = encoder.visit(tree)
+        runtime_used = runtime_used or (encoder.used and runtime_alias is not None)
+        if encoder.used and runtime_alias is None:
+            helper = encoder.helper
+            helpers.append(
+                f"def {helper}(data, keys, _bytes=bytes):\\n"
+                "    for key in reversed(keys):\\n"
+                "        data = _bytes((item ^ key for item in data))\\n"
+                "    return float.fromhex(data.decode('ascii'))\\n"
             )
 
     if helpers or runtime_used or aliases:
