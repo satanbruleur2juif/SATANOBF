@@ -6,6 +6,7 @@ import marshal
 import secrets
 import zlib
 from dataclasses import dataclass
+from typing import Optional
 
 MAGIC = b"SOBFVM02"
 XOR_MAGIC = b"SOBFVM01"

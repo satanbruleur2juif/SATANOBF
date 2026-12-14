@@ -11,7 +11,7 @@ import json
 import secrets
 import zlib
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 
 from .vm import _base512_encode
 
@@ -620,9 +620,9 @@ def render_vm2_loader(
     signature_lines = []
     if runtime_public_key is not None and runtime_signature is not None:
         signature_lines = [
-            "_c = __import__('cryptography.hazmat.primitives.asymmetric.ed25519', fromlist=('Ed25519PublicKey',))",
-            f"_d = getattr(_c, 'Ed25519PublicKey').from_public_bytes(bytes({tuple(runtime_public_key)!r}))",
-            f"_d.verify(bytes({tuple(runtime_signature)!r}), bytes.fromhex({runtime_sha256!r}))",
+            "_sigmod = __import__('cryptography.hazmat.primitives.asymmetric.ed25519', fromlist=('Ed25519PublicKey',))",
+            f"_sigkey = getattr(_sigmod, 'Ed25519PublicKey').from_public_bytes(bytes({tuple(runtime_public_key)!r}))",
+            f"_sigkey.verify(bytes({tuple(runtime_signature)!r}), bytes.fromhex({runtime_sha256!r}))",
         ]
     try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
