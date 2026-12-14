@@ -26,6 +26,20 @@ AST source generation and compile() validation
 output source + runtime facade + optional native extension
 ~~~
 
+## Native runtime signatures
+
+The VM and SVM2 loaders pin the companion runtime with its SHA-256 digest. For an additional publisher-authenticity check, `--runtime-signing-key` signs that digest with Ed25519 and embeds the signature and public key in each loader. The private key is never copied into the output.
+
+Reuse an Ed25519 key pair created with `satanobf license keygen`; keep the private key offline. For an encrypted private key, supply its password through `--runtime-signing-password-env`.
+
+Example:
+
+```powershell
+satanobf obfuscate .\main.py --runtime vm2 --runtime-signing-key .\satanobf-ed25519-private.pem -o .\dist
+```
+
+Runtime signature verification uses the Ed25519 public key embedded in the loader. It supplements the SHA-256 pin; it does not prevent an analyst who can modify the loader itself from patching the check.
+
 ## Compatibility check
 
 `satanobf check <path> --runtime vm2` validates every Python file against the supported SVM2 compiler subset before obfuscation. It reports every incompatible file instead of stopping at the first one. The default `--runtime python` check validates Python syntax only.
