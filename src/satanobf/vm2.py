@@ -594,7 +594,14 @@ def create_vm2_payload(source: str) -> bytes:
     return payload
 
 
-def render_vm2_loader(payload: bytes, runtime_relative_path: str, runtime_sha256: str) -> str:
+def render_vm2_loader(
+    payload: bytes,
+    runtime_relative_path: str,
+    runtime_sha256: str,
+    *,
+    runtime_public_key: Optional[bytes] = None,
+    runtime_signature: Optional[bytes] = None,
+) -> str:
     """Render a Base512 loader with an AES-GCM protected SVM2 payload."""
     relative = runtime_relative_path.replace("\\", "/")
     parts = tuple(part for part in relative.split("/") if part)
@@ -604,6 +611,19 @@ def render_vm2_loader(payload: bytes, runtime_relative_path: str, runtime_sha256
         raise ValueError("Runtime digest must be a 64-character lowercase hex digest")
     if not payload.startswith(MAGIC):
         raise ValueError("Invalid SVM2 payload header")
+    if (runtime_public_key is None) != (runtime_signature is None):
+        raise ValueError("Runtime signature requires both a public key and a signature")
+    if runtime_public_key is not None and (
+        len(runtime_public_key) != 32 or len(runtime_signature) != 64
+    ):
+        raise ValueError("Invalid Ed25519 runtime signature material")
+    signature_lines = []
+    if runtime_public_key is not None and runtime_signature is not None:
+        signature_lines = [
+            "_c = __import__('cryptography.hazmat.primitives.asymmetric.ed25519', fromlist=('Ed25519PublicKey',))",
+            f"_d = getattr(_c, 'Ed25519PublicKey').from_public_bytes(bytes({tuple(runtime_public_key)!r}))",
+            f"_d.verify(bytes({tuple(runtime_signature)!r}), bytes.fromhex({runtime_sha256!r}))",
+        ]
     try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     except ImportError as exc:
@@ -647,6 +667,7 @@ def render_vm2_loader(payload: bytes, runtime_relative_path: str, runtime_sha256
         "    raise ImportError('SVM2 native runtime is missing or invalid')",
         f"if _h.sha256(_r.read_bytes()).hexdigest() != {runtime_sha256!r}:",
         "    raise ImportError('SVM2 native runtime verification failed')",
+        *signature_lines,
         "_m = _s.modules.get('_satanobf_vm2')",
         f"if _m is None or getattr(_m, '__satanobf_runtime_sha256__', None) != {runtime_sha256!r}:",
         "    _s0 = _u.spec_from_file_location('_satanobf_vm2', str(_r))",

@@ -20,7 +20,10 @@ from .native import build_native_runtime, build_vm_runtime, build_vm2_runtime
 from .vm import create_vm_payload, render_vm_loader
 from .vm2 import VM2CompileError, compile_source as compile_vm2_source, create_vm2_payload, render_vm2_loader
 from .cython_backend import build_cython_module, protect_with_themida, render_cython_loader
-from .licensing import generate_keypair, get_machine_id, issue_license, load_public_key, verify_license
+from .licensing import (
+    generate_keypair, get_machine_id, issue_license, load_public_key,
+    sign_runtime_hash, verify_license,
+)
 
 LEVELS = {
     1: (False, False, 1, False),
@@ -69,6 +72,10 @@ def _build_parser() -> argparse.ArgumentParser:
         command_parser.add_argument("--verify", action="store_true", help="Syntax-check generated Python files and confirm required native artifacts exist.")
         command_parser.add_argument("--report", nargs="?", const=Path("satanobf-report.json"), type=Path, help="Write a JSON build report (default: satanobf-report.json).")
         command_parser.add_argument("--license-public-key", type=Path, help="Embed an Ed25519 public key and require a signed license at runtime.")
+        command_parser.add_argument("--runtime-signing-key", type=Path,
+                                    help="Sign the native VM runtime digest with an Ed25519 private key.")
+        command_parser.add_argument("--runtime-signing-password-env",
+                                    help="Environment variable holding the private-key password.")
         command_parser.add_argument("--license-file-name", default="SATANOBF.license", help="License filename expected beside the protected script.")
         command_parser.add_argument("--license-product", default="SATANOBF protected script", help="Product identifier required in the signed license.")
         command_parser.add_argument("--compile-cython", action="store_true", help="Compile this single transformed module into a Cython native extension.")
@@ -298,6 +305,24 @@ def _write_build_report(
     print(f"Build report: {report_path}")
 
 
+def _runtime_signature(args: argparse.Namespace, runtime_sha256: str):
+    key_path = args.runtime_signing_key
+    if key_path is None:
+        return None, None
+    password = None
+    password_name = args.runtime_signing_password_env
+    if password_name:
+        password = os.environ.get(password_name)
+        if password is None:
+            raise SatanObfError(
+                f"Runtime signing password environment variable is not set: {password_name}"
+            )
+    try:
+        return sign_runtime_hash(runtime_sha256, key_path, password=password)
+    except ValueError as exc:
+        raise SatanObfError(str(exc)) from exc
+
+
 def _run_obfuscate(args: argparse.Namespace) -> int:
     if not args.input.exists():
         raise SatanObfError(f"Input does not exist: {args.input}")
@@ -308,6 +333,10 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
     runtime_artifacts: list[Path] = []
     if args.xor and args.runtime != "vm":
         raise SatanObfError("--xor requires --runtime vm.")
+    if args.runtime_signing_key and args.runtime not in {"vm", "vm2"}:
+        raise SatanObfError("--runtime-signing-key requires --runtime vm or vm2.")
+    if args.runtime_signing_password_env and not args.runtime_signing_key:
+        raise SatanObfError("--runtime-signing-password-env requires --runtime-signing-key.")
     if bool(args.themida_exe) != bool(args.themida_project):
         raise SatanObfError("--themida-exe and --themida-project must be supplied together.")
     if (args.themida_exe or args.themida_project) and not args.compile_cython:
@@ -342,8 +371,13 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             vm_runtime_file = build_vm_runtime(output_root)
             runtime_artifacts.append(vm_runtime_file)
             runtime_sha256 = hashlib.sha256(vm_runtime_file.read_bytes()).hexdigest()
+            runtime_public_key, runtime_signature = _runtime_signature(args, runtime_sha256)
             destination.write_text(
-                render_vm_loader(payload, vm_runtime_file.name, runtime_sha256),
+                render_vm_loader(
+                    payload, vm_runtime_file.name, runtime_sha256,
+                    runtime_public_key=runtime_public_key,
+                    runtime_signature=runtime_signature,
+                ),
                 encoding="utf-8",
             )
             print(f"Created VM bootstrap: {destination}")
@@ -357,8 +391,13 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             vm2_runtime_file = build_vm2_runtime(output_root)
             runtime_artifacts.append(vm2_runtime_file)
             runtime_sha256 = hashlib.sha256(vm2_runtime_file.read_bytes()).hexdigest()
+            runtime_public_key, runtime_signature = _runtime_signature(args, runtime_sha256)
             destination.write_text(
-                render_vm2_loader(payload, vm2_runtime_file.name, runtime_sha256),
+                render_vm2_loader(
+                    payload, vm2_runtime_file.name, runtime_sha256,
+                    runtime_public_key=runtime_public_key,
+                    runtime_signature=runtime_signature,
+                ),
                 encoding="utf-8",
             )
             print(f"Created SVM2 loader: {destination}")
@@ -406,6 +445,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             vm_runtime_file = build_vm_runtime(output_root)
             runtime_artifacts.append(vm_runtime_file)
             runtime_sha256 = hashlib.sha256(vm_runtime_file.read_bytes()).hexdigest()
+            runtime_public_key, runtime_signature = _runtime_signature(args, runtime_sha256)
             for relative, result in sorted(results.items()):
                 destination = output_root / Path(relative)
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -419,7 +459,9 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                     xor_enabled=args.xor,
                 )
                 loader = render_vm_loader(
-                    payload, runtime_relative, runtime_sha256
+                    payload, runtime_relative, runtime_sha256,
+                    runtime_public_key=runtime_public_key,
+                    runtime_signature=runtime_signature,
                 )
                 destination.write_text(loader, encoding="utf-8")
                 generated_paths[relative] = destination
@@ -441,6 +483,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             vm2_runtime_file = build_vm2_runtime(output_root)
             runtime_artifacts.append(vm2_runtime_file)
             runtime_sha256 = hashlib.sha256(vm2_runtime_file.read_bytes()).hexdigest()
+            runtime_public_key, runtime_signature = _runtime_signature(args, runtime_sha256)
             for relative, result in sorted(results.items()):
                 destination = output_root / Path(relative)
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -448,7 +491,11 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                     vm2_runtime_file, destination.parent
                 ).replace(os.sep, "/")
                 payload = create_vm2_payload(result.code)
-                loader = render_vm2_loader(payload, runtime_relative, runtime_sha256)
+                loader = render_vm2_loader(
+                    payload, runtime_relative, runtime_sha256,
+                    runtime_public_key=runtime_public_key,
+                    runtime_signature=runtime_signature,
+                )
                 destination.write_text(loader, encoding="utf-8")
                 generated_paths[relative] = destination
                 print(f"Created SVM2 loader: {destination}")
