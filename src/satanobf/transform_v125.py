@@ -355,10 +355,10 @@ def transform_source(
         if encoder.used and runtime_alias is None:
             helper = encoder.helper
             helpers.append(
-                f"def {helper}(data, keys, _bytes=bytes):\\n"
-                "    for key in reversed(keys):\\n"
-                "        data = _bytes((item ^ key for item in data))\\n"
-                "    return data\\n"
+                f"def {helper}(data, keys, _bytes=bytes):\n"
+                "    for key in reversed(keys):\n"
+                "        data = _bytes((item ^ key for item in data))\n"
+                "    return data\n"
             )
 
     if encode_floats:
@@ -374,10 +374,10 @@ def transform_source(
         if encoder.used and runtime_alias is None:
             helper = encoder.helper
             helpers.append(
-                f"def {helper}(data, keys, _bytes=bytes):\\n"
-                "    for key in reversed(keys):\\n"
-                "        data = _bytes((item ^ key for item in data))\\n"
-                "    return float.fromhex(data.decode('ascii'))\\n"
+                f"def {helper}(data, keys, _bytes=bytes):\n"
+                "    for key in reversed(keys):\n"
+                "        data = _bytes((item ^ key for item in data))\n"
+                "    return float.fromhex(data.decode('ascii'))\n"
             )
 
     if helpers or runtime_used or aliases:

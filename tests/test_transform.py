@@ -101,14 +101,14 @@ def test_negative_zero_and_large_integer_values_survive_encoding():
 
 
 def test_bytes_literals_decode_at_runtime():
-    source = "PAYLOAD = b'\\x00\\xffprivate-bytes'\\n"
+    source = "PAYLOAD = b'\\x00\\xffprivate-bytes'\n"
     result = obfuscate_source(source, options=ObfuscationOptions(encode_bytes=True))
     assert "private-bytes" not in result.code
-    assert execute(result.code)["PAYLOAD"] == b"\\x00\\xffprivate-bytes"
+    assert execute(result.code)["PAYLOAD"] == bytes((0, 255)) + b"private-bytes"
 
 
 def test_float_literals_decode_without_precision_loss():
-    source = "VALUE = 0.1\\nNEGATIVE_ZERO = -0.0\\n"
+    source = "VALUE = 0.1\nNEGATIVE_ZERO = -0.0\n"
     result = obfuscate_source(
         source,
         options=ObfuscationOptions(encode_floats=True, use_runtime=False, encoding_rounds=3),
@@ -119,7 +119,7 @@ def test_float_literals_decode_without_precision_loss():
 
 
 def test_additional_literals_use_portable_runtime():
-    source = "RAW = b'abc'\\nVALUE = 1.25\\n"
+    source = "RAW = b'abc'\nVALUE = 1.25\n"
     result = obfuscate_source(
         source,
         options=ObfuscationOptions(encode_bytes=True, encode_floats=True, use_runtime=True),
@@ -131,9 +131,9 @@ def test_additional_literals_use_portable_runtime():
 
 def test_future_annotations_preserve_bytes_and_float_annotation_constants():
     source = (
-        "from __future__ import annotations\\n"
-        "def parse(value: b'payload' = 1.5):\\n"
-        "    return value\\n"
+        "from __future__ import annotations\n"
+        "def parse(value: b'payload' = 1.5):\n"
+        "    return value\n"
     )
     result = obfuscate_source(
         source,

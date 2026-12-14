@@ -98,19 +98,19 @@ def test_build_runtime_all_builds_every_native_runtime(tmp_path: Path, monkeypat
 def test_check_vm2_reports_unsupported_files(tmp_path: Path, capsys):
     project = tmp_path / "project"
     project.mkdir()
-    (project / "supported.py").write_text("VALUE = 42\\n", encoding="utf-8")
+    (project / "supported.py").write_text("VALUE = 42\n", encoding="utf-8")
     (project / "unsupported.py").write_text(
-        "try:\\n    VALUE = 1\\nexcept Exception:\\n    VALUE = 2\\n",
+        "try:\n    VALUE = 1\nfinally:\n    VALUE = 2\n",
         encoding="utf-8",
     )
 
     assert main(["check", str(project), "--runtime", "vm2"]) == 1
     captured = capsys.readouterr()
-    assert "Unsupported statement: Try" in captured.err
+    assert "try/finally" in captured.err
     assert "supported.py" not in captured.err
 
 
 def test_check_vm2_accepts_supported_file(tmp_path: Path):
     source = tmp_path / "supported.py"
-    source.write_text("def add(left, right):\\n    return left + right\\nRESULT = add(20, 22)\\n", encoding="utf-8")
+    source.write_text("def add(left, right):\n    return left + right\nRESULT = add(20, 22)\n", encoding="utf-8")
     assert main(["check", str(source), "--runtime", "vm2"]) == 0
