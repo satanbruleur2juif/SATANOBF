@@ -118,7 +118,6 @@ def rename_project_private_symbols(
                     import_records.append((relative_path, alias, target))
 
     renamers: Dict[str, PrivateSymbolRenamer] = {}
-    module_renamers: Dict[str, PrivateSymbolRenamer] = {}
     for relative_path, tree in trees.items():
         module_name = module_for_path[relative_path]
         may_rename_module = (
@@ -133,8 +132,6 @@ def rename_project_private_symbols(
         )
         renamer.plan()
         renamers[relative_path] = renamer
-        if may_rename_module:
-            module_renamers[module_name] = renamer
 
     imported_arguments: Dict[str, Dict[str, str]] = {}
     ambiguous_aliases: Set[str] = set()
@@ -148,6 +145,8 @@ def rename_project_private_symbols(
         renamed_name = target_renamer.module_names.get(original_name)
         if renamed_name:
             alias.name = renamed_name
+            if alias.asname is None:
+                alias.asname = original_name
         argument_mapping = target_renamer.function_args.get(original_name)
         if argument_mapping:
             current = imported_arguments.setdefault(importer_path, {})
@@ -170,10 +169,10 @@ def rename_project_private_symbols(
         if aliases:
             transformed = _ImportedKeywordRenamer(aliases).visit(transformed)
         ast.fix_missing_locations(transformed)
-        output = ast.unparse(transformed).rstrip() + "\\n"
+        output = ast.unparse(transformed).rstrip() + "\n"
         source = sources[relative_path]
         if source.startswith("#!"):
-            output = source.splitlines()[0] + "\\n" + output
+            output = source.splitlines()[0] + "\n" + output
         rewritten[relative_path] = output
 
         if renamer.mapping:

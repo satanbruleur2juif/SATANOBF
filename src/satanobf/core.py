@@ -138,9 +138,39 @@ def obfuscate_project(input_path: PathLike, output_dir: PathLike, *,
     if not files:
         raise InputPathError(f"No Python files found in: {root}")
     results: Dict[str, ObfuscationResult] = {}
+    selected = options or ObfuscationOptions()
+
+    if not selected.rename_private:
+        for source in files:
+            relative = source.relative_to(root)
+            results[relative.as_posix()] = obfuscate_file(
+                source, out / relative, options=selected
+            )
+        return results
+
+    sources = {
+        source.relative_to(root).as_posix(): _read(source)
+        for source in files
+    }
+    rewritten, project_mappings, project_warnings = rename_project_private_symbols(sources)
+    file_options = replace(selected, rename_private=False)
+
     for source in files:
         relative = source.relative_to(root)
-        results[relative.as_posix()] = obfuscate_file(source, out / relative, options=options)
+        key = relative.as_posix()
+        result = obfuscate_source(
+            rewritten[key], options=file_options, filename=str(source)
+        )
+        mapping = dict(project_mappings.get(key, {}))
+        mapping.update(result.mapping)
+        warnings = tuple(project_warnings.get(key, ())) + result.warnings
+        combined = ObfuscationResult(result.code, mapping, warnings)
+        try:
+            _atomic_write(out / relative, combined.code, source.stat().st_mode & 0o777)
+        except OSError as exc:
+            raise InputPathError(f"Cannot write '{out / relative}': {exc}") from exc
+        results[key] = combined
+
     return results
 
 
