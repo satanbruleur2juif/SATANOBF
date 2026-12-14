@@ -87,6 +87,8 @@ def _base512_decode(value: str, expected_length: int) -> bytes:
             accumulator &= (1 << bit_count) - 1
     if bit_count and accumulator:
         raise ValueError("Invalid Base512 padding")
+    if len(output) == expected_length + 1 and output[-1] == 0:
+        del output[-1]
     if len(output) != expected_length:
         raise ValueError("Invalid Base512 payload length")
     return bytes(output)
@@ -199,6 +201,8 @@ def render_vm_loader(
         "            v9 &= (1 << v10) - 1",
         "    if v10 and v9:",
         f"        raise ValueError({_xor_string_expression('Invalid protected payload padding')})",
+        "    if len(v8) == v7 + 1 and v8[-1] == 0:",
+        "        del v8[-1]",
         "    if len(v8) != v7:",
         f"        raise ValueError({_xor_string_expression('Invalid protected payload length')})",
         "    return bytes(v8)",

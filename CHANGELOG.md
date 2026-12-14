@@ -8,6 +8,7 @@
 - Generated VM bootstraps now XOR-mask internal strings, use short generated identifiers, and verify the companion native runtime before loading it.
 - Kept one shared native `.pyd` runtime for every protected Python module in a project.
 - Synchronized the package version metadata and the CLI-reported version at 1.7.0.
+- Corrected Base512 padding at byte-length boundaries and expanded round-trip regression coverage.
 
 ### Compatibility and security notes
 - AES-256-GCM remains the default VM payload mode; `--xor` must be explicitly selected and is weaker than authenticated encryption.

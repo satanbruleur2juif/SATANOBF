@@ -220,6 +220,9 @@ def test_custom_base512_round_trip_uses_512_private_use_symbols():
     assert encoded
     assert all(0xE000 <= ord(character) <= 0xE1FF for character in encoded)
     assert _base512_decode(encoded, len(original)) == original
+    for length in range(260):
+        sample = bytes((index * 29) & 0xFF for index in range(length))
+        assert _base512_decode(_base512_encode(sample), length) == sample
 
 
 def test_vm_loader_runs_xor_payload_with_base512_bootstrap(tmp_path: Path):

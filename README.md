@@ -30,7 +30,7 @@ satanobf obfuscate .\main.py --level 5 --rename-private --runtime vm --xor --pac
 
 Expected output:
 
-- `dist\main.py` — Python bootstrap with a binary byte-array payload.
+- `dist\main.py` — Python bootstrap with a custom Base512 private-use-symbol payload.
 - `dist\_satanobf_vm.cp314-win_amd64.pyd` — native runtime for the active Python 3.14 x64 installation (the exact filename varies).
 
 
