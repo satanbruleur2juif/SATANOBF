@@ -127,17 +127,23 @@ jobs:
           find release-assets -type f -name '*.pyd' -exec cp {} release-files/ \;
           test -n "$(find release-files -type f -name '*.pyd' -print -quit)"
           ls -lah release-files
-      - name: Create GitHub Release with runtime binaries
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
-        with:
-          tag_name: v${{ needs.prepare.outputs.version }}
-          target_commitish: ${{ github.sha }}
-          name: SATANOBF v${{ needs.prepare.outputs.version }}
-          generate_release_notes: true
-          files: |
-            release-files/*.pyd
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          make_latest: true
+      - name: Create or complete GitHub Release
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "SATANOBF v$VERSION" --generate-notes
+          fi
+          gh release upload "$TAG" release-files/*.pyd \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          ASSET_COUNT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
+          if [[ "$ASSET_COUNT" -lt 18 ]]; then
+            echo "Expected 18 Windows runtime assets, found $ASSET_COUNT."
+            exit 1
+          fi
+          echo "Release $TAG now contains $ASSET_COUNT Windows runtime assets."
