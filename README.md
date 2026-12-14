@@ -1,16 +1,16 @@
-# SATANOBF 2.1.0-dev
+# SATANOBF 2.1.0
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
 
 ## Install
 
-Development build:
+Stable release:
 
 ~~~powershell
-python -m pip install --upgrade "git+https://github.com/satanbruleur2juif/SATANOBF.git@v2.1.0-dev"
+python -m pip install --upgrade "git+https://github.com/satanbruleur2juif/SATANOBF.git@v2.1.0"
 ~~~
 
-The stable release remains available as @v2.0.5.
+This installs the stable v2.1.0 release.
 
 ## Obfuscate a whole folder without typing its name
 
