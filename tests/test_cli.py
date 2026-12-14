@@ -36,3 +36,9 @@ def test_cli_pyc_option_creates_bytecode(tmp_path: Path):
     source.write_text("VALUE = 81\n", encoding="utf-8")
     assert main(["obfuscate", str(source), "--pyc", "-o", str(output)]) == 0
     assert list((output / "__pycache__").glob("input.*.pyc"))
+
+
+def test_cli_rejects_xor_without_vm_runtime(tmp_path: Path):
+    source = tmp_path / "input.py"
+    source.write_text("VALUE = 1\n", encoding="utf-8")
+    assert main(["obfuscate", str(source), "--xor", "-o", str(tmp_path / "dist")]) == 2
