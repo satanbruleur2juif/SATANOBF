@@ -1119,5 +1119,11 @@ PyMODINIT_FUNC PyInit__satanobf_vm2(void) {
     VM2FunctionType.tp_alloc = PyType_GenericAlloc;
     VM2FunctionType.tp_free = PyObject_GC_Del;
     if (PyType_Ready(&VM2FunctionType) < 0) return NULL;
-    return PyModule_Create(&VM2Module);
+    PyObject *module = PyModule_Create(&VM2Module);
+    if (module == NULL) return NULL;
+    if (PyModule_AddIntConstant(module, "SVM2_FORMAT_VERSION", 3) < 0) {
+        Py_DECREF(module);
+        return NULL;
+    }
+    return module;
 }

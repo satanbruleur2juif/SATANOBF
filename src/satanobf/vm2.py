@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from .vm import _base512_encode
+from .version import SVM2_FORMAT_VERSION
 
 MAGIC = b"SOBF2VM!"
 MAX_SOURCE_SIZE = 8 * 1024 * 1024
@@ -173,7 +174,7 @@ class _Compiler:
                 scope.visit(statement)
             local_names = sorted(scope.bound)
         return {
-            "version": 3,
+            "version": SVM2_FORMAT_VERSION,
             "scope": "class" if self.class_scope else ("function" if self.function else "module"),
             "params": list(self.parameters),
             "locals": local_names,

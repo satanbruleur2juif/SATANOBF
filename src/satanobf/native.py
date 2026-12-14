@@ -8,6 +8,8 @@ import sysconfig
 from pathlib import Path
 from typing import Union
 
+from .version import SVM2_FORMAT_VERSION
+
 PathLike = Union[str, Path]
 
 
@@ -62,7 +64,10 @@ def _vm2_runtime_is_loadable(extension: Path) -> bool:
         module = importlib.util.module_from_spec(spec)
         sys.modules["_satanobf_vm2"] = module
         spec.loader.exec_module(module)
-        return callable(getattr(module, "run", None))
+        return (
+            callable(getattr(module, "run", None))
+            and getattr(module, "SVM2_FORMAT_VERSION", None) == SVM2_FORMAT_VERSION
+        )
     except (ImportError, OSError, RuntimeError, TypeError):
         return False
     finally:
