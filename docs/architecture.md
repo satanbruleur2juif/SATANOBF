@@ -80,15 +80,12 @@ Built-in aliasing uses a whole-module binding scan. A built-in is only aliased w
 - Comments and formatting are not preserved because source is regenerated from the AST.
 
 
-## Cross-module private renaming
+ 
+## Project-wide private renaming
 
-When project mode is used with `--rename-private`, SATANOBF maps uniquely named
-project modules and rewrites static imports of private top-level functions and
-classes, including relative imports and module aliases. Public names remain
-unchanged. Private class methods and function parameter names stay stable in
-project mode because receiver types and dynamic keyword dictionaries cannot be
-resolved safely in general.
-
-Project-wide renaming is skipped with a warning when reflection or dynamic name
-lookup is detected, when a module path is ambiguous, or when the input root is
-itself a package whose import name cannot be inferred safely.
+Project mode uses a dedicated AST pass to identify uniquely named project modules.
+It updates static `from module import private_name` imports and matching keyword
+arguments, including relative imports. A module accessed through `import module`
+or a wildcard import is kept unchanged because attribute and exported-name usage
+cannot be resolved safely. Reflection-heavy projects are skipped with a warning.
+Private class methods remain unchanged in project mode.

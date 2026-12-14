@@ -3,8 +3,8 @@
 ## [Unreleased]
 
 ### Added
-- Added conservative cross-module private renaming for static imports of project-local private functions and classes, including relative imports and module aliases.
-- Added safety fallbacks for reflection-heavy projects, ambiguous module paths and package-root inputs; project mode preserves method names and function parameter names.
+- Added a project-wide AST pass for statically imported private functions and classes, including relative imports and matching keyword arguments.
+- Kept private names unchanged when modules are imported as modules or through wildcard imports; reflection-heavy projects receive a warning rather than unsafe rewrites.
 
 ## [2.0.5] - 2026-12-14
 
