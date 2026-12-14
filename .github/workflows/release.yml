@@ -43,8 +43,14 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "should_release=false" >> "$GITHUB_OUTPUT"
-            echo "Release $TAG already exists; no duplicate release will be created."
+            ASSET_COUNT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
+            if [[ "$ASSET_COUNT" -ge 18 ]]; then
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              echo "Release $TAG already has all 18 expected Windows runtime assets."
+            else
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
+              echo "Release $TAG is incomplete ($ASSET_COUNT/18 assets); rebuilding and completing it."
+            fi
           else
             echo "should_release=true" >> "$GITHUB_OUTPUT"
             echo "A new release will be created: $TAG"

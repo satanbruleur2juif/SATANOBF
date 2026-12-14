@@ -390,7 +390,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 args.output = source_root.parent / f"{source_root.name}_satanobf"
             return _run_obfuscate(args)
         if args.command == "build-runtime":
-            if args.kind in {"native", "both"}:
+            if args.kind in {"native", "both", "all"}:
                 _copy_runtime_helper(args.output)
                 path = build_native_runtime(args.output)
                 print(f"Built native decoder: {path}")

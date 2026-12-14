@@ -78,3 +78,17 @@ def test_all_alias_accepts_vm_xor_without_folder_argument(tmp_path: Path, monkey
     assert (output / "main.py").is_file()
     runtime_files = list(output.glob("_satanobf_vm*.pyd")) or list(output.glob("_satanobf_vm*.so"))
     assert len(runtime_files) == 1
+
+
+
+def test_build_runtime_all_builds_every_native_runtime(tmp_path: Path, monkeypatch):
+    import satanobf.cli as cli
+
+    called = []
+    monkeypatch.setattr(cli, "_copy_runtime_helper", lambda output: called.append("helper"))
+    monkeypatch.setattr(cli, "build_native_runtime", lambda output: called.append("native") or tmp_path / "native.pyd")
+    monkeypatch.setattr(cli, "build_vm_runtime", lambda output: called.append("vm") or tmp_path / "vm.pyd")
+    monkeypatch.setattr(cli, "build_vm2_runtime", lambda output: called.append("vm2") or tmp_path / "vm2.pyd")
+
+    assert cli.main(["build-runtime", "--kind", "all", "-o", str(tmp_path)]) == 0
+    assert called == ["helper", "native", "vm", "vm2"]

@@ -8,7 +8,8 @@
 - Added AES-256-GCM authenticated payload encryption, zlib compression, a custom Base512 loader representation, and inline SHA-256 verification of the matching native runtime.
 - Added --runtime vm2, build-runtime --kind vm2, and shared-runtime support for multi-file projects and the current-directory all command.
 - Added regression tests for interpreter operations, function calls, local-name binding, loop-else behavior, imports, recursion limits, payload/runtime tampering, and unsupported syntax.
-- Added Windows native build and release coverage for CPython 3.9 through 3.14.
+- Added Windows native build and release coverage for all three runtimes on CPython 3.9 through 3.14.
+- Added release recovery logic that completes an existing v2.0.0 release if any expected runtime assets are missing.
 
 ### Compatibility and limitations
 - Adjusted the Python 3.9 test matrix to skip the Python 3.10-only structural pattern-matching case.
