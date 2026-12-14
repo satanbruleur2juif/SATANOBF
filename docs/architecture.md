@@ -36,6 +36,10 @@ output source + runtime facade + optional native extension
 | 4 | Level 3 + two XOR rounds and built-in aliases |
 | 5 | Level 3 + three XOR rounds and built-in aliases |
 
+## Private symbol pass
+
+The opt-in `--rename-private` pass changes underscore-prefixed top-level function/class definitions, private methods in top-level classes, and their argument names. It rewrites direct function calls and supported `self`/`cls`/class attribute references. Public top-level names remain stable. Dynamic/reflection-heavy files are skipped with a warning; the pass is intentionally conservative and does not promise support for indirect aliases or external imports of private names.
+
 ## Runtime boundary
 
 Generated scripts import a companion satanobf_runtime.py. That facade tries to import _satanobf_runtime, a native CPython extension. If the extension is absent or not compatible with the current interpreter, the runtime uses its Python implementation instead. The native extension is deliberately small: it provides an XOR byte decoder, not a Python VM or an anti-analysis subsystem.
@@ -50,7 +54,7 @@ Built-in aliasing uses a whole-module binding scan. A built-in is only aliased w
 
 ## Limitations
 
-- Public APIs, parameters, class attributes, imports, and general module globals are not renamed.
+- Public APIs, class attributes, imports, and general module globals are not renamed. Private definitions and their internal arguments can be renamed with `--rename-private`.
 - Local renaming is skipped for dynamic scope access, lambdas, comprehensions, assignment expressions, pattern matching, nonlocal, frame introspection, and nested classes.
 - String and integer encoding is reversible at runtime; it is not cryptographic encryption.
 - The native runtime only accelerates decoding. It does not virtualize arbitrary Python functions or encrypt all code objects.
