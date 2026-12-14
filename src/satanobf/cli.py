@@ -54,6 +54,8 @@ def _build_parser() -> argparse.ArgumentParser:
                                     help="Encode bytes constants.")
         command_parser.add_argument("--floats", dest="encode_floats", action="store_true",
                                     help="Encode floating-point constants.")
+        command_parser.add_argument("--control-flow", action="store_true",
+                                    help="Invert conditional branches while preserving behavior.")
         command_parser.add_argument("--runtime", choices=("python", "native", "vm", "vm2", "none"), default="python",
                                     help="vm = legacy CPython bytecode launcher; vm2 = native SVM2 instruction interpreter (supported Python subset).")
         command_parser.add_argument("--pack", choices=("zlib", "none"), default="zlib",
@@ -138,6 +140,7 @@ def _selected_options(args: argparse.Namespace) -> ObfuscationOptions:
         encode_numbers=(numbers or args.numbers) and args.runtime != "vm2",
         encode_bytes=args.encode_bytes and args.runtime != "vm2",
         encode_floats=args.encode_floats and args.runtime != "vm2",
+        control_flow=args.control_flow,
         encoding_rounds=rounds,
         use_runtime=args.runtime not in {"none", "vm", "vm2"},
         rename_builtins=builtins and args.runtime != "vm2",

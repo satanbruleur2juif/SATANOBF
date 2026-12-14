@@ -101,6 +101,23 @@ class _BuiltinAliases(ast.NodeTransformer):
         return node
 
 
+class _ConditionalInverter(ast.NodeTransformer):
+    def visit_If(self, node: ast.If) -> ast.AST:
+        self.generic_visit(node)
+        original_body = node.body
+        original_else = node.orelse
+        node.test = ast.UnaryOp(op=ast.Not(), operand=node.test)
+        node.body = original_else or [ast.copy_location(ast.Pass(), node)]
+        node.orelse = original_body
+        return node
+
+    def visit_IfExp(self, node: ast.IfExp) -> ast.AST:
+        self.generic_visit(node)
+        node.test = ast.UnaryOp(op=ast.Not(), operand=node.test)
+        node.body, node.orelse = node.orelse, node.body
+        return node
+
+
 def _plan_builtin_aliases(tree: ast.Module) -> Dict[str, str]:
     scan = _Bindings()
     scan.visit(tree)
@@ -237,6 +254,7 @@ def transform_source(
     encode_numbers: bool = False,
     encode_bytes: bool = False,
     encode_floats: bool = False,
+    control_flow: bool = False,
     encoding_rounds: int = 1,
     use_runtime: bool = False,
     rename_builtins: bool = False,
@@ -281,6 +299,9 @@ def transform_source(
             mapping["<builtins>"] = dict(aliases)
         else:
             warnings.append("No built-in aliases were applied (no safe, unshadowed built-in references found).")
+
+    if control_flow:
+        tree = _ConditionalInverter().visit(tree)
 
     future_annotations = _has_future_annotations(tree)
     runtime_alias = _unique_identifier(tree, "_sbrt") if use_runtime and (

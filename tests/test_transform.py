@@ -145,3 +145,29 @@ def test_future_annotations_preserve_bytes_and_float_annotation_constants():
     scope = execute(result.code)
     assert scope["parse"].__annotations__["value"] == "b'payload'"
     assert scope["parse"]() == 1.5
+
+
+
+def test_control_flow_inversion_preserves_if_and_conditional_expression_behavior():
+    source = """
+events = []
+def predicate(value):
+    events.append(value)
+    return value
+def choose(value):
+    if predicate(value):
+        result = "yes"
+    else:
+        result = "no"
+    return result
+RESULT_TRUE = choose(True)
+RESULT_FALSE = choose(False)
+EXPRESSION = "left" if predicate(True) else "right"
+"""
+    result = obfuscate_source(source, options=ObfuscationOptions(control_flow=True))
+    scope = execute(result.code)
+    assert "if not " in result.code
+    assert scope["RESULT_TRUE"] == "yes"
+    assert scope["RESULT_FALSE"] == "no"
+    assert scope["EXPRESSION"] == "left"
+    assert scope["events"] == [True, False, True]

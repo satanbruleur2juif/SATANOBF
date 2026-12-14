@@ -12,7 +12,7 @@ AST parsing and syntax validation
     |
     +--> optional safe built-in aliasing
     |
-    +--> optional string, integer, bytes, and float literal encoding
+    +--> optional string, integer, bytes, and float literal encoding, plus conditional branch inversion
     |
     v
 AST source generation and compile() validation

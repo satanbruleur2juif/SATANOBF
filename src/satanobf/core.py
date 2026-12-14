@@ -27,6 +27,7 @@ class ObfuscationOptions:
     encode_numbers: bool = False
     encode_bytes: bool = False
     encode_floats: bool = False
+    control_flow: bool = False
     encoding_rounds: int = 1
     use_runtime: bool = False
     rename_builtins: bool = False
@@ -54,6 +55,7 @@ def obfuscate_source(source: str, *, options: Optional[ObfuscationOptions] = Non
             encode_numbers=selected.encode_numbers,
             encode_bytes=selected.encode_bytes,
             encode_floats=selected.encode_floats,
+            control_flow=selected.control_flow,
             encoding_rounds=selected.encoding_rounds,
             use_runtime=selected.use_runtime,
             rename_builtins=selected.rename_builtins,
