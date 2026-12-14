@@ -454,5 +454,5 @@ def test_svm2_rejects_try_finally_and_unsupported_class_features():
         compile_source("try:\n    value = 1\nfinally:\n    value = 2\n")
     with pytest.raises(VM2CompileError, match="Class decorators"):
         compile_source("@decorator\nclass Example:\n    pass\n")
-    with pytest.raises(VM2CompileError, match="zero-argument super"):
+    with pytest.raises(VM2CompileError, match="Zero-argument super"):
         compile_source("class Example:\n    def method(self):\n        return super()\n")

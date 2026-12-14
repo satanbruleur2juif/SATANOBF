@@ -107,7 +107,7 @@ def test_check_vm2_reports_unsupported_files(tmp_path: Path, capsys):
     assert main(["check", str(project), "--runtime", "vm2"]) == 1
     captured = capsys.readouterr()
     assert "try/finally" in captured.err
-    assert "supported.py" not in captured.err
+    assert f"ERROR [{project / 'supported.py'}]" not in captured.err
 
 
 def test_check_vm2_accepts_supported_file(tmp_path: Path):

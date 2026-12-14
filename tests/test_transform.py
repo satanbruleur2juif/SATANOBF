@@ -118,7 +118,10 @@ def test_float_literals_decode_without_precision_loss():
     assert scope["NEGATIVE_ZERO"].hex() == (-0.0).hex()
 
 
-def test_additional_literals_use_portable_runtime():
+def test_additional_literals_use_portable_runtime(monkeypatch):
+    from satanobf import runtime
+
+    monkeypatch.setitem(sys.modules, "satanobf_runtime", runtime)
     source = "RAW = b'abc'\nVALUE = 1.25\n"
     result = obfuscate_source(
         source,
