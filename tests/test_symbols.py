@@ -53,7 +53,7 @@ def test_private_renaming_skips_reflection_heavy_file():
     source = (
         "def _internal(value):\n"
         "    return value\n"
-        "RESULT = getattr(__import__(__name__), '_internal')(9)\n"
+        "RESULT = globals()['_internal'](9)\n"
     )
     result = obfuscate_source(source, options=ObfuscationOptions(rename_private=True))
     assert "def _internal" in result.code

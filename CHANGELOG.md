@@ -6,6 +6,7 @@
 - Added opt-in `--rename-private` transformation for underscore-prefixed module functions/classes and private class methods.
 - Private function and method arguments are renamed together with supported direct/internal keyword call sites.
 - Added a conservative reflection check: dynamic name lookup, `__all__`, or reflective attributes disable private-symbol renaming for that file instead of risking broken behavior.
+- Added regression tests for private function/class/method and argument renaming, public-name stability, and reflection fallback.
 - Public top-level function/class names remain unchanged to reduce accidental API breakage.
 - Kept the standard output as a regular `.py` file and preserved the existing Python/native/VM runtime choices.
 
