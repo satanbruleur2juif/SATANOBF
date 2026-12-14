@@ -11,6 +11,7 @@ from satanobf.licensing import (
     get_machine_id,
     issue_license,
     render_license_guard,
+    sign_runtime_hash,
     verify_license,
 )
 
@@ -94,3 +95,30 @@ def test_machine_id_is_a_fixed_width_hash():
     result = get_machine_id()
     assert len(result) == 64
     assert all(char in "0123456789abcdef" for char in result)
+
+
+
+def test_runtime_digest_uses_ed25519_signature(tmp_path: Path):
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    private_key = tmp_path / "runtime-private.pem"
+    public_key = tmp_path / "runtime-public.pem"
+    generate_keypair(private_key, public_key, password="runtime-password")
+    digest = "a" * 64
+    raw_public, signature = sign_runtime_hash(
+        digest, private_key, password="runtime-password"
+    )
+
+    verifier = Ed25519PublicKey.from_public_bytes(raw_public)
+    verifier.verify(signature, bytes.fromhex(digest))
+    with pytest.raises(InvalidSignature):
+        verifier.verify(signature, bytes.fromhex("b" * 64))
+
+
+def test_runtime_digest_signing_rejects_malformed_hash(tmp_path: Path):
+    private_key = tmp_path / "runtime-private.pem"
+    public_key = tmp_path / "runtime-public.pem"
+    generate_keypair(private_key, public_key)
+    with pytest.raises(LicenseError, match="64-character lowercase hex"):
+        sign_runtime_hash("not-a-digest", private_key)

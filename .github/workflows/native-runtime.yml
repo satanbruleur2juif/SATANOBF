@@ -3,18 +3,12 @@ name: Native runtime builds
 on:
   workflow_dispatch:
   push:
-    branches: [main, "v2.0.5-dev"]
+    branches: [main, "v2.0.5-dev", "v2.1.0-dev"]
     paths:
-      - "src/satanobf/cli.py"
-      - "src/satanobf/native_runtime.c"
-      - "src/satanobf/vm_runtime.c"
-      - "src/satanobf/vm.py"
-      - "src/satanobf/vm2.py"
-      - "src/satanobf/vm2_runtime.c"
-      - "src/satanobf/native.py"
-      - "src/satanobf/runtime.py"
-      - ".github/workflows/native-runtime.yml"
+      - "src/satanobf/**"
       - "tests/**"
+      - "pyproject.toml"
+      - ".github/workflows/native-runtime.yml"
 
 permissions:
   contents: read

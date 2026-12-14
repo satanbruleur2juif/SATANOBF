@@ -6,6 +6,7 @@ import marshal
 import secrets
 import zlib
 from dataclasses import dataclass
+from typing import Optional
 
 MAGIC = b"SOBFVM02"
 XOR_MAGIC = b"SOBFVM01"
@@ -166,6 +167,9 @@ def render_vm_loader(
     payload: VMPayload,
     runtime_relative_path: str,
     runtime_sha256: str,
+    *,
+    runtime_public_key: Optional[bytes] = None,
+    runtime_signature: Optional[bytes] = None,
 ) -> str:
     relative = runtime_relative_path.replace("\\", "/")
     parts = tuple(part for part in relative.split("/") if part)
@@ -181,6 +185,20 @@ def render_vm_loader(
         raise ValueError("Runtime digest must be a 64-character lowercase hex digest")
     if not payload.blob:
         raise ValueError("VM payload cannot be empty")
+    if (runtime_public_key is None) != (runtime_signature is None):
+        raise ValueError("Runtime signature requires both a public key and a signature")
+    if runtime_public_key is not None and (
+        len(runtime_public_key) != 32 or len(runtime_signature) != 64
+    ):
+        raise ValueError("Invalid Ed25519 runtime signature material")
+
+    signature_lines = []
+    if runtime_public_key is not None and runtime_signature is not None:
+        signature_lines = [
+            f"v25 = __import__({_xor_string_expression('cryptography.hazmat.primitives.asymmetric.ed25519')}, fromlist=({_xor_string_expression('Ed25519PublicKey')},))",
+            f"v26 = getattr(v25, {_xor_string_expression('Ed25519PublicKey')}).from_public_bytes(bytes({tuple(runtime_public_key)!r}))",
+            f"v26.verify(bytes({tuple(runtime_signature)!r}), bytes.fromhex(v18))",
+        ]
 
     encoded_payload = _base512_encode(payload.blob)
     lines = [
@@ -216,6 +234,7 @@ def render_vm_loader(
         f"v18 = getattr(v17, {_xor_string_expression('sha256')})(v16.read_bytes()).hexdigest()",
         f"if v18 != {_xor_string_expression(runtime_sha256)}:",
         f"    raise ImportError({_xor_string_expression('Protected runtime verification failed')})",
+        *signature_lines,
         f"v19 = __import__({_xor_string_expression('importlib.util')}, fromlist=({_xor_string_expression('spec_from_file_location')},))",
         f"v20 = {_xor_string_expression('_satanobf_vm')}",
         f"v21 = v19.spec_from_file_location(v20, str(v16))",

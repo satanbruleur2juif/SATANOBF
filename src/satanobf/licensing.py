@@ -110,6 +110,27 @@ def generate_keypair(
     return private_file, public_file
 
 
+def sign_runtime_hash(
+    runtime_sha256: str,
+    private_key_path: Union[Path, str],
+    *,
+    password: Optional[str] = None,
+) -> tuple[bytes, bytes]:
+    """Sign a runtime SHA-256 digest and return its raw public key and signature."""
+    if len(runtime_sha256) != 64 or any(
+        character not in "0123456789abcdef" for character in runtime_sha256
+    ):
+        raise LicenseError("Runtime digest must be a 64-character lowercase hex digest.")
+    serialization, _, _ = _crypto()
+    private_key = _read_private_key(private_key_path, password)
+    public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    signature = private_key.sign(bytes.fromhex(runtime_sha256))
+    return public_key, signature
+
+
 def _machine_material() -> str:
     raw = ""
     if os.name == "nt":

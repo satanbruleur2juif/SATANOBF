@@ -21,7 +21,7 @@ def test_obfuscate_file_refuses_to_overwrite_original(tmp_path: Path):
     from satanobf.exceptions import InputPathError
 
     source = tmp_path / "main.py"
-    source.write_text("VALUE = 1\\n", encoding="utf-8")
+    source.write_text("VALUE = 1\n", encoding="utf-8")
     try:
         obfuscate_file(source, source)
     except InputPathError as exc:
@@ -78,3 +78,6 @@ def test_project_copy_data_skips_python_and_common_secret_files(tmp_path: Path):
     assert (output / "asset.txt").exists()
     assert not (output / ".env").exists()
     assert not (output / "main.py").exists()
+
+
+

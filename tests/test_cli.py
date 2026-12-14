@@ -16,7 +16,7 @@ def test_cli_levels_create_transformed_output(tmp_path: Path):
 
 def test_cli_info(capsys):
     assert main(["info"]) == 0
-    assert "2.0.5" in capsys.readouterr().out
+    assert "2.1.0" in capsys.readouterr().out
 
 
 def test_cli_default_level_three_encodes_literals(tmp_path: Path):
@@ -92,3 +92,71 @@ def test_build_runtime_all_builds_every_native_runtime(tmp_path: Path, monkeypat
 
     assert cli.main(["build-runtime", "--kind", "all", "-o", str(tmp_path)]) == 0
     assert called == ["helper", "native", "vm", "vm2"]
+
+
+
+def test_check_vm2_reports_unsupported_files(tmp_path: Path, capsys):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "supported.py").write_text("VALUE = 42\n", encoding="utf-8")
+    (project / "unsupported.py").write_text(
+        "try:\n    VALUE = 1\nfinally:\n    VALUE = 2\n",
+        encoding="utf-8",
+    )
+
+    assert main(["check", str(project), "--runtime", "vm2"]) == 1
+    captured = capsys.readouterr()
+    assert "try/finally" in captured.err
+    assert f"ERROR [{project / 'supported.py'}]" not in captured.err
+
+
+def test_check_vm2_accepts_supported_file(tmp_path: Path):
+    source = tmp_path / "supported.py"
+    source.write_text("def add(left, right):\n    return left + right\nRESULT = add(20, 22)\n", encoding="utf-8")
+    assert main(["check", str(source), "--runtime", "vm2"]) == 0
+
+
+
+def test_cli_build_report_contains_transform_summary(tmp_path: Path):
+    import json
+
+    source = tmp_path / "input.py"
+    output = tmp_path / "dist"
+    report = tmp_path / "reports" / "build.json"
+    source.write_text(
+        "def _hidden(value):\n    return len([value]) + 1\nRESULT = _hidden(4)\n",
+        encoding="utf-8",
+    )
+    assert main([
+        "obfuscate", str(source), "--level", "5", "--rename-private",
+        "--report", str(report), "-o", str(output),
+    ]) == 0
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["runtime"] == "python"
+    assert data["summary"]["files"] == 1
+    assert data["summary"]["renamed_items"] > 0
+    assert data["files"][0]["output_bytes"] > 0
+
+
+def test_cli_verify_checks_generated_python_and_runtime_helper(tmp_path: Path):
+    source = tmp_path / "input.py"
+    output = tmp_path / "dist"
+    source.write_text("MESSAGE = 'hello'\n", encoding="utf-8")
+    assert main([
+        "obfuscate", str(source), "--level", "5", "--verify", "-o", str(output),
+    ]) == 0
+    assert (output / "input.py").is_file()
+    assert (output / "satanobf_runtime.py").is_file()
+
+
+
+def test_cli_verify_creates_runtime_helper_for_bytes_and_floats(tmp_path: Path):
+    source = tmp_path / "input.py"
+    output = tmp_path / "dist"
+    source.write_text("DATA = b'hello'\nVALUE = 1.25\n", encoding="utf-8")
+    assert main([
+        "obfuscate", str(source), "--bytes", "--floats",
+        "--verify", "-o", str(output),
+    ]) == 0
+    assert (output / "input.py").is_file()
+    assert (output / "satanobf_runtime.py").is_file()

@@ -1,12 +1,16 @@
-# SATANOBF 2.0.5
+# SATANOBF 2.1.0
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
 
 ## Install
 
+Stable release:
+
 ~~~powershell
-python -m pip install --upgrade "git+https://github.com/satanbruleur2juif/SATANOBF.git"
+python -m pip install --upgrade "git+https://github.com/satanbruleur2juif/SATANOBF.git@v2.1.0"
 ~~~
+
+This installs the stable v2.1.0 release.
 
 ## Obfuscate a whole folder without typing its name
 
@@ -82,7 +86,9 @@ satanobf build-runtime --kind vm2 -o .\runtime
 
 SVM2 currently supports module code, required positional/keyword function parameters without closures, assignments and unpacking, arithmetic and basic comparisons, boolean expressions, if/while/for (including loop-else), positional and keyword calls, common collections, attributes, indexing and slices, f-strings, and absolute imports. Unsupported syntax is rejected during compilation with a source location rather than silently emitted.
 
-The first release does not support classes, exception handling, context managers, async code, generators, lambdas, comprehensions, decorators, closures, relative or wildcard imports, chained comparisons, default or variadic function parameters, assert/raise, global/nonlocal, annotations, starred call arguments, dictionary unpacking, or augmented assignment to attributes/subscripts, and future imports. SVM2 requires zlib packing and does not currently embed the offline license guard; it rejects --pack none and --license-public-key. Keep the legacy --runtime vm mode for broader compatibility with ordinary Python syntax.
+SVM2 supports simple classes with methods and inheritance, plus `try/except/else` handlers with typed or bare handlers, exception binding, and reraising unmatched exceptions. `finally` blocks and `raise from` are not supported. Other unsupported syntax includes context managers, async code, generators, lambdas, comprehensions, decorators, closures, relative or wildcard imports, chained comparisons, default or variadic function parameters, `assert`, `global`/`nonlocal`, annotations, starred call arguments, dictionary unpacking, zero-argument `super()`, class decorators/metaclasses, augmented assignment to attributes/subscripts, and future imports. SVM2 requires zlib packing and does not currently embed the offline license guard; it rejects --pack none and --license-public-key. Keep the legacy --runtime vm mode for broader compatibility with ordinary Python syntax.
+
+An optional `--runtime-signing-key` signs the native runtime SHA-256 digest with Ed25519; the loader verifies the signature using the embedded public key. This confirms the runtime came from the holder of the signing key, but it does not prevent an analyst controlling the client from patching the local verifier.
 
 The SVM2 payload is compressed and encrypted with AES-256-GCM. The generated loader uses a custom Base512 representation and verifies the native runtime against an inline SHA-256 digest. The AES key must still be present in the client-side loader; an analyst controlling the machine can recover it. Base512 is an encoding, not encryption, and the native extension remains specific to the target CPython ABI and platform. SVM2 is a custom bytecode interpreter, not a standalone Python implementation and not a guarantee that code cannot be recovered.
 
@@ -97,6 +103,10 @@ The SVM2 payload is compressed and encrypted with AES-256-GCM. The generated loa
 | 5 | Level 3 + three seed-derivation rounds + safe built-in aliases |
 
 Levels 4 and 5 can rewrite unshadowed built-in references to generated aliases (for example, `print` may become `v1`). Alias names are chosen to avoid collisions. If a built-in is shadowed in the module, SATANOBF conservatively leaves it unchanged.
+
+## Additional transformations
+
+`--bytes` enables encoding of bytes constants, `--floats` enables floating-point constant transforms, and `--control-flow` inverts supported conditional branches while preserving program behavior. These are source transformations, not cryptographic protection.
 
 ## Private API renaming
 
@@ -191,6 +201,30 @@ satanobf obfuscate .\main.py --level 5 --compile-cython --themida-exe "C:\Tools\
 
 SATANOBF invokes Themida's documented /protect flow with explicit input and output files, then checks that the produced file is a PE image before replacing the unprotected extension. You must own and install Themida and provide a project configured for the generated extension. Review its output and test the protected build on the target machine.
 
+
+## Build verification and reports
+
+Run a compatibility check before choosing SVM2:
+
+~~~powershell
+satanobf check .\main.py --runtime vm2
+~~~
+
+After an obfuscation build, `--verify` syntax-checks generated Python loaders
+and confirms required native runtime files exist. It does not execute the
+protected program.
+
+~~~powershell
+satanobf obfuscate .\main.py --level 5 --rename-private --runtime vm --verify --report .\dist\report.json -o .\dist
+~~~
+
+`--report [path]` writes a JSON build summary containing enabled options,
+per-file sizes, renaming counts, warnings, runtime artifacts and verification
+status. Reports may contain local paths; keep them private when necessary.
+
 ## Important limits
 
 Offline signatures stop a customer from editing a license document without the signing key, but the client verifier can still be patched and a local clock can be changed. Machine IDs are hashed locally, not guaranteed to be permanent hardware identities. Keep the private signing key separate from releases and source control. Native .pyd files can be reverse-engineered, and Cython compilation is not a substitute for keeping sensitive server logic off the client.
+
+
+For project builds, SATANOBF can rename private top-level functions and classes imported through static `from module import name` statements, including relative imports, and updates matching keyword arguments. If a target is accessed through a module import or wildcard import, its private names are left unchanged with a warning. Reflection-heavy projects are also left unchanged with a warning. Private class methods are not renamed in project mode.

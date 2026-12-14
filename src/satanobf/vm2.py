@@ -11,9 +11,10 @@ import json
 import secrets
 import zlib
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 
 from .vm import _base512_encode
+from .version import SVM2_FORMAT_VERSION
 
 MAGIC = b"SOBF2VM!"
 MAX_SOURCE_SIZE = 8 * 1024 * 1024
@@ -28,6 +29,9 @@ OPS = {
     "IMPORT_FROM": 20, "MAKE_FUNCTION": 21, "RETURN": 22,
     "UNPACK": 23, "FORMAT": 24, "BUILD_STRING": 25, "DELETE": 26,
     "BUILD_SLICE": 27, "BUILD_SET": 28, "STORE_ATTR": 29, "STORE_ITEM": 30,
+    "SETUP_EXCEPT": 31, "POP_EXCEPT": 32, "MATCH_EXCEPT": 33,
+    "LOAD_EXCEPT": 34, "CLEAR_EXCEPT": 35, "RERAISE": 36,
+    "MAKE_CLASS": 37, "RAISE": 38,
 }
 
 _BINOPS = {
@@ -127,14 +131,23 @@ def _constant(value: Any) -> Any:
 class _Loop:
     continue_target: int
     breaks: list[int]
+    exception_depth: int = 0
 
 
 class _Compiler:
-    def __init__(self, *, function: bool = False, parameters: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        *,
+        function: bool = False,
+        class_scope: bool = False,
+        parameters: tuple[str, ...] = (),
+    ) -> None:
         self.function = function
+        self.class_scope = class_scope
         self.parameters = parameters
         self.code: list[list[Any]] = []
         self.loops: list[_Loop] = []
+        self.exception_depth = 0
 
     def emit(self, opname: str, argument: Any = None) -> int:
         self.code.append([OPS[opname], argument])
@@ -153,7 +166,7 @@ class _Compiler:
             self.emit("CONST", None)
             self.emit("RETURN")
         local_names: list[str] = []
-        if self.function:
+        if self.function or self.class_scope:
             scope = _ScopeCollector()
             for parameter in self.parameters:
                 scope.bound.add(parameter)
@@ -161,7 +174,8 @@ class _Compiler:
                 scope.visit(statement)
             local_names = sorted(scope.bound)
         return {
-            "version": 2,
+            "version": SVM2_FORMAT_VERSION,
+            "scope": "class" if self.class_scope else ("function" if self.function else "module"),
             "params": list(self.parameters),
             "locals": local_names,
             "code": self.code,
@@ -355,7 +369,7 @@ class _Compiler:
             head = len(self.code)
             self.expression(node.test)
             jump_end = self.emit("JUMP_FALSE", 0)
-            loop = _Loop(head, [])
+            loop = _Loop(head, [], self.exception_depth)
             self.loops.append(loop)
             for child in node.body:
                 self.statement(child)
@@ -376,7 +390,7 @@ class _Compiler:
             head = len(self.code)
             jump_end = self.emit("FOR_ITER", 0)
             self.store_target(node.target)
-            loop = _Loop(head, [])
+            loop = _Loop(head, [], self.exception_depth)
             self.loops.append(loop)
             for child in node.body:
                 self.statement(child)
@@ -394,14 +408,67 @@ class _Compiler:
                 self.patch(skip_cleanup, len(self.code))
                 for jump in loop.breaks:
                     self.patch(jump, cleanup)
+        elif isinstance(node, ast.Try):
+            if node.finalbody:
+                self.fail(node, "try/finally is not supported by SVM2 yet")
+            if not node.handlers:
+                self.fail(node, "try statements require at least one except handler")
+            setup = self.emit("SETUP_EXCEPT", 0)
+            self.exception_depth += 1
+            for child in node.body:
+                self.statement(child)
+            self.emit("POP_EXCEPT")
+            self.exception_depth -= 1
+            for child in node.orelse:
+                self.statement(child)
+            normal_exit = self.emit("JUMP", 0)
+            self.patch(setup, len(self.code))
+
+            handler_exits: list[int] = []
+            has_bare_handler = False
+            for handler in node.handlers:
+                skip_handler = None
+                if handler.type is not None:
+                    self.expression(handler.type)
+                    self.emit("MATCH_EXCEPT")
+                    skip_handler = self.emit("JUMP_FALSE", 0)
+                else:
+                    has_bare_handler = True
+
+                self.emit("LOAD_EXCEPT")
+                if handler.name:
+                    self.emit("STORE", handler.name)
+                else:
+                    self.emit("POP")
+                for child in handler.body:
+                    self.statement(child)
+                if handler.name:
+                    self.emit("DELETE", handler.name)
+                self.emit("CLEAR_EXCEPT")
+                handler_exits.append(self.emit("JUMP", 0))
+                if skip_handler is not None:
+                    self.patch(skip_handler, len(self.code))
+
+            if not has_bare_handler:
+                self.emit("RERAISE")
+            after_handlers = len(self.code)
+            self.patch(normal_exit, after_handlers)
+            for jump in handler_exits:
+                self.patch(jump, after_handlers)
         elif isinstance(node, ast.Break):
             if not self.loops:
                 self.fail(node, "break used outside a loop")
-            self.loops[-1].breaks.append(self.emit("JUMP", 0))
+            loop = self.loops[-1]
+            for _ in range(self.exception_depth - loop.exception_depth):
+                self.emit("POP_EXCEPT")
+            loop.breaks.append(self.emit("JUMP", 0))
         elif isinstance(node, ast.Continue):
             if not self.loops:
                 self.fail(node, "continue used outside a loop")
-            self.emit("JUMP", self.loops[-1].continue_target)
+            loop = self.loops[-1]
+            for _ in range(self.exception_depth - loop.exception_depth):
+                self.emit("POP_EXCEPT")
+            self.emit("JUMP", loop.continue_target)
         elif isinstance(node, ast.Return):
             if not self.function:
                 self.fail(node, "return is only valid inside a function")
@@ -410,8 +477,18 @@ class _Compiler:
             else:
                 self.expression(node.value)
             self.emit("RETURN")
+        elif isinstance(node, ast.Raise):
+            if node.cause is not None:
+                self.fail(node, "raise from cause is not supported by SVM2 yet")
+            if node.exc is None:
+                self.emit("RERAISE")
+            else:
+                self.expression(node.exc)
+                self.emit("RAISE")
         elif isinstance(node, ast.FunctionDef):
             self.function_definition(node)
+        elif isinstance(node, ast.ClassDef):
+            self.class_definition(node)
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 bind_name = alias.asname or alias.name.split(".", 1)[0]
@@ -461,6 +538,33 @@ class _Compiler:
         self.emit("MAKE_FUNCTION", program)
         self.emit("STORE", node.name)
 
+    def class_definition(self, node: ast.ClassDef) -> None:
+        if node.decorator_list:
+            self.fail(node, "Class decorators are not supported by SVM2 yet")
+        if node.keywords:
+            self.fail(node, "Class keyword arguments and metaclasses are not supported by SVM2 yet")
+        if self.function:
+            self.fail(node, "Classes defined inside functions are not supported by SVM2 yet")
+        for child in ast.walk(node):
+            if isinstance(child, ast.Name) and child.id == "__class__":
+                self.fail(child, "__class__ closure references are not supported by SVM2")
+            if (
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Name)
+                and child.func.id == "super"
+                and not child.args
+                and not child.keywords
+            ):
+                self.fail(child, "Zero-argument super() is not supported by SVM2")
+
+        for base in node.bases:
+            self.expression(base)
+        class_compiler = _Compiler(class_scope=True)
+        class_compiler._current_scope_statements = node.body
+        class_program = class_compiler.compile(node.body)
+        self.emit("MAKE_CLASS", [node.name, len(node.bases), class_program])
+        self.emit("STORE", node.name)
+
     def compile_module(self, node: ast.Module) -> dict[str, Any]:
         self._current_scope_statements = node.body
         return self.compile(node.body)
@@ -491,7 +595,14 @@ def create_vm2_payload(source: str) -> bytes:
     return payload
 
 
-def render_vm2_loader(payload: bytes, runtime_relative_path: str, runtime_sha256: str) -> str:
+def render_vm2_loader(
+    payload: bytes,
+    runtime_relative_path: str,
+    runtime_sha256: str,
+    *,
+    runtime_public_key: Optional[bytes] = None,
+    runtime_signature: Optional[bytes] = None,
+) -> str:
     """Render a Base512 loader with an AES-GCM protected SVM2 payload."""
     relative = runtime_relative_path.replace("\\", "/")
     parts = tuple(part for part in relative.split("/") if part)
@@ -501,6 +612,19 @@ def render_vm2_loader(payload: bytes, runtime_relative_path: str, runtime_sha256
         raise ValueError("Runtime digest must be a 64-character lowercase hex digest")
     if not payload.startswith(MAGIC):
         raise ValueError("Invalid SVM2 payload header")
+    if (runtime_public_key is None) != (runtime_signature is None):
+        raise ValueError("Runtime signature requires both a public key and a signature")
+    if runtime_public_key is not None and (
+        len(runtime_public_key) != 32 or len(runtime_signature) != 64
+    ):
+        raise ValueError("Invalid Ed25519 runtime signature material")
+    signature_lines = []
+    if runtime_public_key is not None and runtime_signature is not None:
+        signature_lines = [
+            "_sigmod = __import__('cryptography.hazmat.primitives.asymmetric.ed25519', fromlist=('Ed25519PublicKey',))",
+            f"_sigkey = getattr(_sigmod, 'Ed25519PublicKey').from_public_bytes(bytes({tuple(runtime_public_key)!r}))",
+            f"_sigkey.verify(bytes({tuple(runtime_signature)!r}), bytes.fromhex({runtime_sha256!r}))",
+        ]
     try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     except ImportError as exc:
@@ -544,6 +668,7 @@ def render_vm2_loader(payload: bytes, runtime_relative_path: str, runtime_sha256
         "    raise ImportError('SVM2 native runtime is missing or invalid')",
         f"if _h.sha256(_r.read_bytes()).hexdigest() != {runtime_sha256!r}:",
         "    raise ImportError('SVM2 native runtime verification failed')",
+        *signature_lines,
         "_m = _s.modules.get('_satanobf_vm2')",
         f"if _m is None or getattr(_m, '__satanobf_runtime_sha256__', None) != {runtime_sha256!r}:",
         "    _s0 = _u.spec_from_file_location('_satanobf_vm2', str(_r))",

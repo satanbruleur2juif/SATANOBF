@@ -8,12 +8,18 @@
 #define SOBF2_MAX_BLOB (16LL * 1024LL * 1024LL)
 #define SOBF2_MAX_PLAIN (64LL * 1024LL * 1024LL)
 #define SOBF2_MAX_INSTRUCTIONS 1000000LL
+#define SOBF2_MAX_EXCEPTION_DEPTH 128
 
 typedef struct {
     PyObject_HEAD
     PyObject *program;
     PyObject *globals;
 } VM2Function;
+
+typedef struct {
+    Py_ssize_t target;
+    Py_ssize_t stack_depth;
+} VM2ExceptionHandler;
 
 static PyTypeObject VM2FunctionType = { PyVarObject_HEAD_INIT(NULL, 0) };
 
@@ -54,7 +60,13 @@ static const char *as_utf8(PyObject *value, const char *description) {
     return PyUnicode_AsUTF8(value);
 }
 
-static PyObject *load_name(PyObject *locals, PyObject *globals, PyObject *name, PyObject *local_names) {
+static PyObject *load_name(
+    PyObject *locals,
+    PyObject *globals,
+    PyObject *name,
+    PyObject *local_names,
+    int class_scope
+) {
     const char *text = as_utf8(name, "name");
     if (text == NULL) return NULL;
     PyObject *value = PyDict_GetItemWithError(locals, name);
@@ -62,7 +74,7 @@ static PyObject *load_name(PyObject *locals, PyObject *globals, PyObject *name, 
     if (value == NULL) {
         int is_local = local_names ? PySequence_Contains(local_names, name) : 0;
         if (is_local < 0) return NULL;
-        if (is_local) {
+        if (is_local && !class_scope) {
             PyErr_Format(PyExc_UnboundLocalError,
                          "cannot access local variable '%U' where it is not associated with a value",
                          name);
@@ -153,6 +165,15 @@ static PyObject *decode_constant(PyObject *value) {
 }
 
 static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *locals, PyObject **return_value);
+
+static PyObject *vm2_function_descr_get(PyObject *function, PyObject *instance, PyObject *owner) {
+    (void)owner;
+    if (instance == NULL || instance == Py_None) {
+        Py_INCREF(function);
+        return function;
+    }
+    return PyMethod_New(function, instance);
+}
 
 static PyObject *vm2_make_function(PyObject *program, PyObject *globals) {
     VM2Function *function = (VM2Function *)VM2FunctionType.tp_alloc(&VM2FunctionType, 0);
@@ -277,8 +298,12 @@ static PyObject *vm2_function_call(PyObject *callable, PyObject *args, PyObject 
 static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *locals, PyObject **return_value) {
     PyObject *code = PyDict_GetItemString(program, "code");
     PyObject *local_names = PyDict_GetItemString(program, "locals");
+    PyObject *scope = PyDict_GetItemString(program, "scope");
+    int class_scope = scope != NULL && PyUnicode_Check(scope) &&
+        PyUnicode_CompareWithASCIIString(scope, "class") == 0;
     if (code == NULL || !PyList_Check(code) ||
-        local_names == NULL || !PyList_Check(local_names)) {
+        local_names == NULL || !PyList_Check(local_names) ||
+        scope == NULL || !PyUnicode_Check(scope)) {
         PyErr_SetString(PyExc_ValueError, "Invalid SVM2 instruction stream or local-name table");
         return -1;
     }
@@ -309,7 +334,13 @@ static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *local
     }
     Py_ssize_t pc = 0;
     PyObject *final_result = NULL;
+    VM2ExceptionHandler *exception_handlers = NULL;
+    Py_ssize_t exception_handler_count = 0;
+    PyObject *active_exception_type = NULL;
+    PyObject *active_exception = NULL;
+    PyObject *active_traceback = NULL;
 
+run_loop:
     while (pc < code_size) {
         PyObject *instruction = PyList_GET_ITEM(code, pc++);
         if (!PyList_Check(instruction) || PyList_GET_SIZE(instruction) != 2) {
@@ -323,7 +354,7 @@ static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *local
         if (opcode == 0) {
             if (stack_push(stack, decode_constant(argument)) < 0) goto error;
         } else if (opcode == 1) {
-            if (stack_push(stack, load_name(locals, globals, argument, local_names)) < 0) goto error;
+            if (stack_push(stack, load_name(locals, globals, argument, local_names, class_scope)) < 0) goto error;
         } else if (opcode == 2) {
             PyObject *value = stack_pop(stack);
             const char *name = as_utf8(argument, "store name");
@@ -777,6 +808,129 @@ static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *local
             int status = PyObject_SetItem(object, key, value);
             Py_DECREF(key); Py_DECREF(object); Py_DECREF(value);
             if (status < 0) goto error;
+        } else if (opcode == 31) {
+            long target = PyLong_AsLong(argument);
+            if ((target == -1 && PyErr_Occurred()) || target < 0 || target > code_size) {
+                PyErr_SetString(PyExc_ValueError, "Invalid SVM2 exception target");
+                goto error;
+            }
+            if (exception_handler_count >= SOBF2_MAX_EXCEPTION_DEPTH) {
+                PyErr_SetString(PyExc_RecursionError, "SVM2 exception nesting limit exceeded");
+                goto error;
+            }
+            if (exception_handlers == NULL) {
+                exception_handlers = PyMem_Calloc(
+                    SOBF2_MAX_EXCEPTION_DEPTH, sizeof(VM2ExceptionHandler)
+                );
+                if (exception_handlers == NULL) {
+                    PyErr_NoMemory();
+                    goto error;
+                }
+            }
+            exception_handlers[exception_handler_count].target = (Py_ssize_t)target;
+            exception_handlers[exception_handler_count].stack_depth = PyList_GET_SIZE(stack);
+            exception_handler_count++;
+        } else if (opcode == 32) {
+            if (exception_handler_count <= 0) {
+                PyErr_SetString(PyExc_RuntimeError, "SVM2 exception handler stack underflow");
+                goto error;
+            }
+            exception_handler_count--;
+        } else if (opcode == 33) {
+            if (active_exception_type == NULL) {
+                PyErr_SetString(PyExc_RuntimeError, "SVM2 has no active exception to match");
+                goto error;
+            }
+            PyObject *matcher = stack_pop(stack);
+            if (matcher == NULL) goto error;
+            int matches = PyErr_GivenExceptionMatches(active_exception_type, matcher);
+            Py_DECREF(matcher);
+            if (matches < 0) goto error;
+            if (stack_push(stack, PyBool_FromLong(matches)) < 0) goto error;
+        } else if (opcode == 34) {
+            if (active_exception == NULL) {
+                PyErr_SetString(PyExc_RuntimeError, "SVM2 has no active exception value");
+                goto error;
+            }
+            if (stack_push_ref(stack, active_exception) < 0) goto error;
+        } else if (opcode == 35) {
+            Py_CLEAR(active_exception_type);
+            Py_CLEAR(active_exception);
+            Py_CLEAR(active_traceback);
+        } else if (opcode == 36) {
+            if (active_exception_type == NULL || active_exception == NULL) {
+                PyErr_SetString(PyExc_RuntimeError, "SVM2 cannot re-raise without an active exception");
+                goto error;
+            }
+            Py_INCREF(active_exception_type);
+            Py_INCREF(active_exception);
+            Py_XINCREF(active_traceback);
+            PyErr_Restore(active_exception_type, active_exception, active_traceback);
+            active_exception_type = NULL;
+            active_exception = NULL;
+            active_traceback = NULL;
+            goto error;
+        } else if (opcode == 38) {
+            PyObject *exception = stack_pop(stack);
+            if (exception == NULL) goto error;
+            if (PyExceptionClass_Check(exception)) {
+                PyErr_SetNone(exception);
+            } else if (PyExceptionInstance_Check(exception)) {
+                PyErr_SetObject((PyObject *)Py_TYPE(exception), exception);
+            } else {
+                PyErr_SetString(PyExc_TypeError, "exceptions must derive from BaseException");
+            }
+            Py_DECREF(exception);
+            goto error;
+        } else if (opcode == 37) {
+            if (!PyList_Check(argument) || PyList_GET_SIZE(argument) != 3) {
+                PyErr_SetString(PyExc_ValueError, "Malformed SVM2 class instruction");
+                goto error;
+            }
+            const char *class_name_text = as_utf8(PyList_GET_ITEM(argument, 0), "class name");
+            long base_count = PyLong_AsLong(PyList_GET_ITEM(argument, 1));
+            PyObject *class_program = PyList_GET_ITEM(argument, 2);
+            if (class_name_text == NULL || (base_count == -1 && PyErr_Occurred()) ||
+                base_count < 0 || base_count > code_size || !PyDict_Check(class_program)) {
+                if (!PyErr_Occurred()) PyErr_SetString(PyExc_ValueError, "Invalid SVM2 class metadata");
+                goto error;
+            }
+            PyObject *class_name = PyUnicode_FromString(class_name_text);
+            PyObject *bases = PyTuple_New(base_count);
+            PyObject *namespace = PyDict_New();
+            if (class_name == NULL || bases == NULL || namespace == NULL) {
+                Py_XDECREF(class_name); Py_XDECREF(bases); Py_XDECREF(namespace);
+                goto error;
+            }
+            for (long index = base_count - 1; index >= 0; --index) {
+                PyObject *base = stack_pop(stack);
+                if (base == NULL) {
+                    Py_DECREF(class_name); Py_DECREF(bases); Py_DECREF(namespace);
+                    goto error;
+                }
+                PyTuple_SET_ITEM(bases, index, base);
+            }
+            PyObject *module_name = PyDict_GetItemString(globals, "__name__");
+            if (module_name == NULL) module_name = PyUnicode_FromString("__main__");
+            else Py_INCREF(module_name);
+            if (module_name == NULL ||
+                PyDict_SetItemString(namespace, "__module__", module_name) < 0 ||
+                PyDict_SetItemString(namespace, "__qualname__", class_name) < 0) {
+                Py_XDECREF(module_name); Py_DECREF(class_name); Py_DECREF(bases); Py_DECREF(namespace);
+                goto error;
+            }
+            Py_DECREF(module_name);
+            PyObject *class_result = NULL;
+            if (vm2_run_program(class_program, globals, namespace, &class_result) < 0) {
+                Py_XDECREF(class_result); Py_DECREF(class_name); Py_DECREF(bases); Py_DECREF(namespace);
+                goto error;
+            }
+            Py_XDECREF(class_result);
+            PyObject *created_class = PyObject_CallFunctionObjArgs(
+                (PyObject *)&PyType_Type, class_name, bases, namespace, NULL
+            );
+            Py_DECREF(class_name); Py_DECREF(bases); Py_DECREF(namespace);
+            if (stack_push(stack, created_class) < 0) goto error;
         } else {
             PyErr_Format(PyExc_ValueError, "Unknown SVM2 opcode: %ld", opcode);
             goto error;
@@ -784,6 +938,10 @@ static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *local
     }
 
     Py_DECREF(stack);
+    Py_CLEAR(active_exception_type);
+    Py_CLEAR(active_exception);
+    Py_CLEAR(active_traceback);
+    PyMem_Free(exception_handlers);
     if (return_value != NULL) {
         if (final_result == NULL) {
             Py_INCREF(Py_None);
@@ -798,8 +956,43 @@ static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *local
     return 0;
 
 error:
+    if (exception_handler_count > 0 && PyErr_Occurred()) {
+        VM2ExceptionHandler handler = exception_handlers[--exception_handler_count];
+        PyObject *exception_type = NULL;
+        PyObject *exception_value = NULL;
+        PyObject *exception_traceback = NULL;
+        PyErr_Fetch(&exception_type, &exception_value, &exception_traceback);
+        PyErr_NormalizeException(&exception_type, &exception_value, &exception_traceback);
+        if (PyErr_Occurred() || exception_type == NULL || exception_value == NULL ||
+            handler.stack_depth < 0 || handler.stack_depth > PyList_GET_SIZE(stack)) {
+            Py_XDECREF(exception_type);
+            Py_XDECREF(exception_value);
+            Py_XDECREF(exception_traceback);
+            goto cleanup_error;
+        }
+        if (PyList_SetSlice(stack, handler.stack_depth, PyList_GET_SIZE(stack), NULL) < 0) {
+            Py_XDECREF(exception_type);
+            Py_XDECREF(exception_value);
+            Py_XDECREF(exception_traceback);
+            goto cleanup_error;
+        }
+        Py_CLEAR(active_exception_type);
+        Py_CLEAR(active_exception);
+        Py_CLEAR(active_traceback);
+        active_exception_type = exception_type;
+        active_exception = exception_value;
+        active_traceback = exception_traceback;
+        pc = handler.target;
+        goto run_loop;
+    }
+
+cleanup_error:
     Py_DECREF(stack);
     Py_XDECREF(final_result);
+    Py_CLEAR(active_exception_type);
+    Py_CLEAR(active_exception);
+    Py_CLEAR(active_traceback);
+    PyMem_Free(exception_handlers);
     Py_LeaveRecursiveCall();
     PyThread_tss_set(&VM2RecursionDepth, (void *)previous_depth);
     return -1;
@@ -881,7 +1074,7 @@ static PyObject *vm2_run(PyObject *self, PyObject *args) {
     }
     PyObject *version = PyDict_GetItemString(program, "version");
     long version_number = version ? PyLong_AsLong(version) : -1;
-    if (version_number != 2 || PyErr_Occurred()) {
+    if (version_number != 3 || PyErr_Occurred()) {
         Py_DECREF(program);
         PyErr_Clear();
         PyErr_SetString(PyExc_ValueError, "Unsupported SVM2 program version");
@@ -919,11 +1112,18 @@ PyMODINIT_FUNC PyInit__satanobf_vm2(void) {
     VM2FunctionType.tp_basicsize = sizeof(VM2Function);
     VM2FunctionType.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
     VM2FunctionType.tp_call = vm2_function_call;
+    VM2FunctionType.tp_descr_get = vm2_function_descr_get;
     VM2FunctionType.tp_traverse = (traverseproc)vm2_function_traverse;
     VM2FunctionType.tp_clear = (inquiry)vm2_function_clear;
     VM2FunctionType.tp_dealloc = (destructor)vm2_function_dealloc;
     VM2FunctionType.tp_alloc = PyType_GenericAlloc;
     VM2FunctionType.tp_free = PyObject_GC_Del;
     if (PyType_Ready(&VM2FunctionType) < 0) return NULL;
-    return PyModule_Create(&VM2Module);
+    PyObject *module = PyModule_Create(&VM2Module);
+    if (module == NULL) return NULL;
+    if (PyModule_AddIntConstant(module, "SVM2_FORMAT_VERSION", 3) < 0) {
+        Py_DECREF(module);
+        return NULL;
+    }
+    return module;
 }

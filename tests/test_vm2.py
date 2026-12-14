@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import shutil
 import sys
@@ -77,7 +78,7 @@ keyword_mapping = dict(alpha=1, beta=2, gamma=3)
 keyword_order = list(keyword_mapping)
 """
     program = compile_source(source)
-    assert program["version"] == 2
+    assert program["version"] == 3
     assert program["code"]
     assert all(isinstance(item[0], int) for item in program["code"])
 
@@ -185,8 +186,8 @@ def test_svm2_loader_rejects_modified_native_runtime(tmp_path: Path, vm2_runtime
 
 
 def test_svm2_rejects_python_features_outside_its_supported_subset():
-    with pytest.raises(VM2CompileError, match="Unsupported statement: Try"):
-        compile_source("try:\n    value = 1\nexcept Exception:\n    value = 2\n")
+    with pytest.raises(VM2CompileError, match="try/finally"):
+        compile_source("try:\n    value = 1\nfinally:\n    value = 2\n")
     with pytest.raises(VM2CompileError, match="Closures are not supported"):
         compile_source(
             "def outer():\n    value = 4\n    def inner():\n        return value\n    return inner()\n"
@@ -363,3 +364,162 @@ def test_svm2_rejects_future_imports_instead_of_binding_them_as_names():
 def test_svm2_rejects_python_compile_errors_before_emitting_bytecode():
     with pytest.raises(VM2CompileError, match="Unable to parse source"):
         compile_source("print(value=1, value=2)\n")
+
+
+
+def test_svm2_supports_try_except_else_and_exception_binding(tmp_path: Path, vm2_native_runtime):
+    source = """
+try:
+    result = 10 / 0
+except ZeroDivisionError as error:
+    caught = type(error).__name__
+else:
+    caught = "not caught"
+"""
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "try.py")}
+    vm2_native_runtime.run(create_vm2_payload(source), namespace)
+    assert namespace["caught"] == "ZeroDivisionError"
+    assert "error" not in namespace
+
+
+def test_svm2_supports_multiple_exception_handlers_and_reraises_unmatched(tmp_path: Path, vm2_native_runtime):
+    source = """
+try:
+    int("not a number")
+except ZeroDivisionError:
+    RESULT = "zero"
+except ValueError as error:
+    RESULT = str(error.__class__.__name__)
+"""
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "handlers.py")}
+    vm2_native_runtime.run(create_vm2_payload(source), namespace)
+    assert namespace["RESULT"] == "ValueError"
+
+    unmatched = "try:\n    raise ValueError('bad')\nexcept TypeError:\n    pass\n"
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "unmatched.py")}
+    with pytest.raises(ValueError, match="bad"):
+        vm2_native_runtime.run(create_vm2_payload(unmatched), namespace)
+
+
+def test_svm2_supports_exception_handling_inside_a_loop(tmp_path: Path, vm2_native_runtime):
+    source = """
+values = []
+for item in range(3):
+    try:
+        if item == 1:
+            break
+        values.append(item)
+    except ValueError:
+        values.append(99)
+"""
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "loop_try.py")}
+    vm2_native_runtime.run(create_vm2_payload(source), namespace)
+    assert namespace["values"] == [0]
+
+
+def test_svm2_supports_classes_methods_and_inheritance(tmp_path: Path, vm2_native_runtime):
+    source = """
+class Base:
+    offset = 3
+    def add(self, value):
+        return self.offset + value
+
+class Child(Base):
+    offset = 5
+    def multiply(self, value):
+        return self.add(value) * 2
+
+instance = Child()
+RESULT = instance.multiply(4)
+"""
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "classes.py")}
+    vm2_native_runtime.run(create_vm2_payload(source), namespace)
+    assert namespace["RESULT"] == 18
+    assert namespace["Child"].__module__ == "__main__"
+
+
+def test_svm2_class_body_can_read_previously_assigned_class_names(tmp_path: Path, vm2_native_runtime):
+    source = """
+class Settings:
+    BASE = 20
+    VALUE = BASE + 22
+RESULT = Settings.VALUE
+"""
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "class_scope.py")}
+    vm2_native_runtime.run(create_vm2_payload(source), namespace)
+    assert namespace["RESULT"] == 42
+
+
+def test_svm2_rejects_try_finally_and_unsupported_class_features():
+    with pytest.raises(VM2CompileError, match="try/finally"):
+        compile_source("try:\n    value = 1\nfinally:\n    value = 2\n")
+    with pytest.raises(VM2CompileError, match="Class decorators"):
+        compile_source("@decorator\nclass Example:\n    pass\n")
+    with pytest.raises(VM2CompileError, match="Zero-argument super"):
+        compile_source("class Example:\n    def method(self):\n        return super()\n")
+
+
+
+def test_svm2_loader_embeds_optional_ed25519_runtime_signature(tmp_path: Path):
+    from satanobf.licensing import generate_keypair, sign_runtime_hash
+
+    private_key = tmp_path / "runtime-private.pem"
+    public_key_path = tmp_path / "runtime-public.pem"
+    generate_keypair(private_key, public_key_path)
+    digest = "a" * 64
+    public_key, signature = sign_runtime_hash(digest, private_key)
+    loader = render_vm2_loader(
+        create_vm2_payload("RESULT = 42"),
+        "_satanobf_vm2.pyd",
+        digest,
+        runtime_public_key=public_key,
+        runtime_signature=signature,
+    )
+    assert "_sigkey.verify(" in loader
+    assert "Ed25519PublicKey" in loader
+
+
+def test_svm2_loader_rejects_incomplete_runtime_signature():
+    with pytest.raises(ValueError, match="requires both"):
+        render_vm2_loader(
+            create_vm2_payload("RESULT = 42"),
+            "_satanobf_vm2.pyd",
+            "a" * 64,
+            runtime_public_key=bytes((0,)) * 32,
+        )
+
+
+
+def test_svm2_loader_checks_ed25519_runtime_signature(
+    tmp_path: Path, vm2_runtime_path: Path
+):
+    from cryptography.exceptions import InvalidSignature
+    from satanobf.licensing import generate_keypair, sign_runtime_hash
+
+    private_key = tmp_path / "runtime-private.pem"
+    public_key = tmp_path / "runtime-public.pem"
+    generate_keypair(private_key, public_key)
+    runtime = _copy_vm2_runtime(vm2_runtime_path, tmp_path)
+    digest = hashlib.sha256(runtime.read_bytes()).hexdigest()
+    raw_public, signature = sign_runtime_hash(digest, private_key)
+    payload = create_vm2_payload("RESULT = 42")
+
+    loader = render_vm2_loader(
+        payload, runtime.name, digest,
+        runtime_public_key=raw_public, runtime_signature=signature,
+    )
+    script = tmp_path / "signed_svm2.py"
+    script.write_text(loader, encoding="utf-8")
+    namespace = {"__name__": "__main__", "__file__": str(script)}
+    exec(compile(loader, str(script), "exec"), namespace)
+    assert namespace["RESULT"] == 42
+
+    invalid_signature = bytes((signature[0] ^ 1,)) + signature[1:]
+    invalid_loader = render_vm2_loader(
+        payload, runtime.name, digest,
+        runtime_public_key=raw_public, runtime_signature=invalid_signature,
+    )
+    with pytest.raises(InvalidSignature):
+        exec(compile(invalid_loader, str(script), "exec"), {
+            "__name__": "__main__", "__file__": str(script),
+        })
