@@ -298,12 +298,15 @@ def _rewrite_project_private_imports(
         ast.fix_missing_locations(tree)
         try:
             rewritten = ast.unparse(tree).rstrip() + "\n"
+            if result.code.startswith("#!"):
+                rewritten = result.code.splitlines()[0] + "\n" + rewritten
             compile(rewritten, relative, "exec")
         except (SyntaxError, ValueError, TypeError) as exc:
             raise OutputValidationError(
                 f"Cross-module import rewrite failed for '{relative}': {exc}"
             ) from exc
-        _atomic_write(output_dir / Path(relative), rewritten)
+        source_path = root / Path(relative)
+        _atomic_write(output_dir / Path(relative), rewritten, source_path.stat().st_mode & 0o777)
         results[relative] = ObfuscationResult(
             rewritten, result.mapping, result.warnings
         )
@@ -344,6 +347,7 @@ def obfuscate_project(input_path: PathLike, output_dir: PathLike, *,
     if not files:
         raise InputPathError(f"No Python files found in: {root}")
     selected = options or ObfuscationOptions()
+    project_options = replace(selected, rename_private_methods=False) if selected.rename_private else selected
     module_paths: Dict[str, list[Path]] = {}
     for source in files:
         module = _project_module_name(source.relative_to(root))
@@ -371,7 +375,7 @@ def obfuscate_project(input_path: PathLike, output_dir: PathLike, *,
         relative = source.relative_to(root)
         relative_name = relative.as_posix()
         module = _project_module_name(relative)
-        file_options = selected
+        file_options = project_options
         extra_warnings = []
         if reflection_warning:
             file_options = replace(file_options, rename_private=False)
