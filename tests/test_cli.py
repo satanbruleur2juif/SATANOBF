@@ -113,7 +113,7 @@ def test_cli_build_report_contains_transform_summary(tmp_path: Path):
     source = tmp_path / "input.py"
     output = tmp_path / "dist"
     report = tmp_path / "reports" / "build.json"
-    source.write_text("def _hidden(value):\n    return value + 1\nRESULT = _hidden(4)\n", encoding="utf-8")
+    source.write_text("def _hidden(value):\n    return len([value]) + 1\nRESULT = _hidden(4)\n", encoding="utf-8")
 
     assert main([
         "obfuscate", str(source), "--level", "5", "--rename-private",
