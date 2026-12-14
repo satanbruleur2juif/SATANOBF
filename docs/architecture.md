@@ -26,7 +26,11 @@ AST source generation and compile() validation
 output source + runtime facade + optional native extension
 ~~~
 
-## Compatibility check\n\n` satanobf check <path> --runtime vm2` validates every Python file against the supported SVM2 compiler subset before obfuscation. It reports every incompatible file instead of stopping at the first one. The default `--runtime python` check validates Python syntax only.\n\n## Batch command
+## Compatibility check
+
+`satanobf check <path> --runtime vm2` validates every Python file against the supported SVM2 compiler subset before obfuscation. It reports every incompatible file instead of stopping at the first one. The default `--runtime python` check validates Python syntax only.
+
+## Batch command
 
 `satanobf obfuscate-all` (alias `satanobf all`) uses the current working directory by default and processes every Python file recursively. The default output is a sibling directory, which prevents output files from being mistaken for fresh inputs on repeated runs. An alternate input can be supplied through `--directory`.
 
