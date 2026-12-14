@@ -11,6 +11,7 @@
 - Added Windows native build and release coverage for CPython 3.9 through 3.14.
 
 ### Compatibility and limitations
+- Adjusted the Python 3.9 test matrix to skip the Python 3.10-only structural pattern-matching case.
 - SVM2 is a custom bytecode interpreter, not a standalone Python implementation. It remains a CPython C extension tied to the target ABI/platform.
 - SVM2 intentionally supports a limited Python subset and rejects unsupported syntax during compilation. Use legacy --runtime vm for broader Python syntax compatibility.
 - The SVM2 AES-GCM key is present in the generated offline loader and can be recovered by someone controlling the client machine. Base512 is an encoding, not encryption.

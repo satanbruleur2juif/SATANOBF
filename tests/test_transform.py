@@ -1,3 +1,7 @@
+import sys
+
+import pytest
+
 from satanobf import ObfuscationOptions, obfuscate_source
 
 
@@ -54,6 +58,7 @@ def test_future_annotations_skip_string_encoding_but_compile():
     compile(result.code, "<future-test>", "exec")
 
 
+@pytest.mark.skipif(sys.version_info < (3, 10), reason="match/case syntax requires Python 3.10+")
 def test_match_pattern_is_not_rewritten():
     source = "def f(x):\n    match x:\n        case 7:\n            return 'seven'\n        case _:\n            return 'other'\nVALUE=f(7)\n"
     result = obfuscate_source(source, options=ObfuscationOptions(encode_strings=True, encode_numbers=True))
