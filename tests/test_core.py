@@ -88,7 +88,7 @@ def test_project_private_imports_are_renamed_across_modules(tmp_path: Path):
     from satanobf import ObfuscationOptions
 
     project = tmp_path / "project"
-    package = project / "pkg"
+    package = project / "private_project_pkg"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("", encoding="utf-8")
     (package / "worker.py").write_text(
@@ -96,7 +96,7 @@ def test_project_private_imports_are_renamed_across_modules(tmp_path: Path):
         encoding="utf-8",
     )
     (project / "main.py").write_text(
-        "from pkg.worker import _calculate\nRESULT = _calculate(21)\n",
+        "from pkg.worker import _calculate\nRESULT = _calculate(value=21)\n",
         encoding="utf-8",
     )
 
@@ -105,7 +105,7 @@ def test_project_private_imports_are_renamed_across_modules(tmp_path: Path):
         project, output,
         options=ObfuscationOptions(rename_locals=False, rename_private=True),
     )
-    worker_text = (output / "pkg" / "worker.py").read_text(encoding="utf-8")
+    worker_text = (output / "private_project_pkg" / "worker.py").read_text(encoding="utf-8")
     main_text = (output / "main.py").read_text(encoding="utf-8")
     assert "def _calculate" not in worker_text
     assert "from pkg.worker import _calculate as _calculate" in main_text
@@ -126,7 +126,7 @@ def test_project_private_imports_support_module_alias_and_relative_import(tmp_pa
     from satanobf import ObfuscationOptions
 
     project = tmp_path / "project"
-    package = project / "pkg"
+    package = project / "private_relative_pkg"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("", encoding="utf-8")
     (package / "worker.py").write_text(
@@ -134,9 +134,11 @@ def test_project_private_imports_support_module_alias_and_relative_import(tmp_pa
         encoding="utf-8",
     )
     (package / "main.py").write_text(
-        "import pkg.worker as worker\n"
+        "import private_relative_pkg.worker as worker\n"
+        "import private_relative_pkg.worker\n"
         "from .worker import _calculate as local_calculate\n"
-        "RESULT = worker._calculate(10) + local_calculate(11)\n",
+        "RESULT = worker._calculate(value=10) + "
+        "private_relative_pkg.worker._calculate(value=11) - local_calculate(value=0)\n",
         encoding="utf-8",
     )
 
@@ -148,7 +150,7 @@ def test_project_private_imports_support_module_alias_and_relative_import(tmp_pa
 
     sys.path.insert(0, str(output))
     try:
-        namespace = runpy.run_path(str(output / "pkg" / "main.py"))
+        namespace = runpy.run_module("private_relative_pkg.main", run_name="__main__")
     finally:
         sys.path.remove(str(output))
     assert namespace["RESULT"] == 42
@@ -158,7 +160,7 @@ def test_project_private_renaming_is_disabled_for_reflection(tmp_path: Path):
     from satanobf import ObfuscationOptions
 
     project = tmp_path / "project"
-    package = project / "pkg"
+    package = project / "reflection_project_pkg"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("", encoding="utf-8")
     (package / "worker.py").write_text(
@@ -166,7 +168,7 @@ def test_project_private_renaming_is_disabled_for_reflection(tmp_path: Path):
         encoding="utf-8",
     )
     (project / "main.py").write_text(
-        "import pkg.worker as worker\n"
+        "import reflection_project_pkg.worker as worker\n"
         "RESULT = getattr(worker, '_calculate')(21)\n",
         encoding="utf-8",
     )
@@ -176,10 +178,10 @@ def test_project_private_renaming_is_disabled_for_reflection(tmp_path: Path):
         project, output,
         options=ObfuscationOptions(rename_locals=False, rename_private=True),
     )
-    worker_text = (output / "pkg" / "worker.py").read_text(encoding="utf-8")
+    worker_text = (output / "reflection_project_pkg" / "worker.py").read_text(encoding="utf-8")
     assert "def _calculate" in worker_text
     assert any("Project-wide private renaming was skipped" in warning
-               for warning in results["pkg/worker.py"].warnings)
+               for warning in results["reflection_project_pkg/worker.py"].warnings)
 
 
 def test_project_private_renaming_keeps_class_methods_stable(tmp_path: Path):

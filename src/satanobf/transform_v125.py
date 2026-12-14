@@ -236,6 +236,7 @@ def transform_source(
     rename_builtins: bool = False,
     rename_private: bool = False,
     rename_private_methods: bool = True,
+    rename_private_arguments: bool = True,
     license_public_key: Optional[bytes] = None,
     license_file_name: str = "SATANOBF.license",
     license_product: str = "SATANOBF protected script",
@@ -265,7 +266,8 @@ def transform_source(
 
     if rename_private:
         tree, private_mapping, private_warnings = rename_private_symbols(
-            tree, include_methods=rename_private_methods
+            tree, include_methods=rename_private_methods,
+            include_arguments=rename_private_arguments,
         )
         mapping.update(private_mapping)
         warnings.extend(private_warnings)

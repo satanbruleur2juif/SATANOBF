@@ -124,9 +124,13 @@ def _contains_unsupported_argument_scope(node: ast.AST) -> bool:
 
 
 class PrivateSymbolRenamer(ast.NodeTransformer):
-    def __init__(self, tree: ast.Module, *, include_methods: bool = True) -> None:
+    def __init__(
+        self, tree: ast.Module, *, include_methods: bool = True,
+        include_arguments: bool = True,
+    ) -> None:
         self.tree = tree
         self.include_methods = include_methods
+        self.include_arguments = include_arguments
         self.token = secrets.token_hex(4)
         self.counter = 0
         self.used: Set[str] = set()
@@ -195,7 +199,7 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
                 candidates = []
             for method in candidates:
                 methods[method.name] = self._new_name()
-                args_map = self._plan_arguments(method)
+                args_map = self._plan_arguments(method) if self.include_arguments else {}
                 if args_map:
                     method_args[method.name] = args_map
             if methods:
@@ -205,7 +209,7 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
 
         for node in self.tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if node.name in self.module_names:
+                if self.include_arguments and node.name in self.module_names:
                     args_map = self._plan_arguments(node)
                     if args_map:
                         self.function_args[node.name] = args_map
@@ -349,7 +353,7 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
 
 
 def rename_private_symbols(
-    tree: ast.Module, *, include_methods: bool = True
+    tree: ast.Module, *, include_methods: bool = True, include_arguments: bool = True
 ) -> Tuple[ast.Module, Dict[str, Dict[str, str]], Tuple[str, ...]]:
     inspector = _ReflectionInspector()
     inspector.visit(tree)
@@ -359,7 +363,9 @@ def rename_private_symbols(
             + ", ".join(inspector.reasons)
         )
         return tree, {}, (warning,)
-    renamer = PrivateSymbolRenamer(tree, include_methods=include_methods)
+    renamer = PrivateSymbolRenamer(
+        tree, include_methods=include_methods, include_arguments=include_arguments
+    )
     renamer.plan()
     if not renamer.mapping:
         return tree, {}, ()

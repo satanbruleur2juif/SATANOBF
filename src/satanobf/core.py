@@ -31,10 +31,11 @@ class ObfuscationOptions:
     use_runtime: bool = False
     rename_builtins: bool = False
     rename_private: bool = False
-    rename_private_methods: bool = True
     license_public_key: Optional[bytes] = None
     license_file_name: str = "SATANOBF.license"
     license_product: str = "SATANOBF protected script"
+    rename_private_methods: bool = True
+    rename_private_arguments: bool = True
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,7 @@ def obfuscate_source(source: str, *, options: Optional[ObfuscationOptions] = Non
             rename_builtins=selected.rename_builtins,
             rename_private=selected.rename_private,
             rename_private_methods=selected.rename_private_methods,
+            rename_private_arguments=selected.rename_private_arguments,
             license_public_key=selected.license_public_key,
             license_file_name=selected.license_file_name,
             license_product=selected.license_product,
@@ -347,7 +349,9 @@ def obfuscate_project(input_path: PathLike, output_dir: PathLike, *,
     if not files:
         raise InputPathError(f"No Python files found in: {root}")
     selected = options or ObfuscationOptions()
-    project_options = replace(selected, rename_private_methods=False) if selected.rename_private else selected
+    project_options = replace(
+        selected, rename_private_methods=False, rename_private_arguments=False
+    ) if selected.rename_private else selected
     module_paths: Dict[str, list[Path]] = {}
     for source in files:
         module = _project_module_name(source.relative_to(root))
