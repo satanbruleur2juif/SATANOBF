@@ -96,7 +96,7 @@ def test_project_private_imports_are_renamed_across_modules(tmp_path: Path):
         encoding="utf-8",
     )
     (project / "main.py").write_text(
-        "from pkg.worker import _calculate\nRESULT = _calculate(value=21)\n",
+        "from private_project_pkg.worker import _calculate\nRESULT = _calculate(value=21)\n",
         encoding="utf-8",
     )
 
@@ -108,7 +108,8 @@ def test_project_private_imports_are_renamed_across_modules(tmp_path: Path):
     worker_text = (output / "private_project_pkg" / "worker.py").read_text(encoding="utf-8")
     main_text = (output / "main.py").read_text(encoding="utf-8")
     assert "def _calculate" not in worker_text
-    assert "from pkg.worker import _calculate as _calculate" in main_text
+    assert "from private_project_pkg.worker import " in main_text
+    assert " as _calculate" in main_text
 
     sys.path.insert(0, str(output))
     try:
@@ -116,7 +117,7 @@ def test_project_private_imports_are_renamed_across_modules(tmp_path: Path):
     finally:
         sys.path.remove(str(output))
     assert namespace["RESULT"] == 42
-    assert result["pkg/worker.py"].mapping["<module-definitions>"]["_calculate"]
+    assert result["private_project_pkg/worker.py"].mapping["<module-definitions>"]["_calculate"]
 
 
 def test_project_private_imports_support_module_alias_and_relative_import(tmp_path: Path):
