@@ -1,5 +1,6 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
+#include <stdint.h>
 #include <string.h>
 
 #define SOBF2_MAGIC "SOBF2VM!"
@@ -15,6 +16,8 @@ typedef struct {
 } VM2Function;
 
 static PyTypeObject VM2FunctionType = { PyVarObject_HEAD_INIT(NULL, 0) };
+
+static Py_tss_t VM2RecursionDepth = Py_tss_NEEDS_INIT;
 
 static PyObject *stack_pop(PyObject *stack) {
     Py_ssize_t size = PyList_GET_SIZE(stack);
@@ -284,10 +287,24 @@ static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *local
         PyErr_SetString(PyExc_ValueError, "SVM2 instruction limit exceeded");
         return -1;
     }
-    if (Py_EnterRecursiveCall(" while executing SVM2 bytecode") != 0) return -1;
+    intptr_t previous_depth = (intptr_t)PyThread_tss_get(&VM2RecursionDepth);
+    if (previous_depth >= (intptr_t)Py_GetRecursionLimit()) {
+        PyErr_SetString(PyExc_RecursionError,
+                        "maximum recursion depth exceeded while executing SVM2 bytecode");
+        return -1;
+    }
+    if (PyThread_tss_set(&VM2RecursionDepth, (void *)(previous_depth + 1)) != 0) {
+        PyErr_SetString(PyExc_RuntimeError, "Unable to update SVM2 recursion state");
+        return -1;
+    }
+    if (Py_EnterRecursiveCall(" while executing SVM2 bytecode") != 0) {
+        PyThread_tss_set(&VM2RecursionDepth, (void *)previous_depth);
+        return -1;
+    }
     PyObject *stack = PyList_New(0);
     if (stack == NULL) {
         Py_LeaveRecursiveCall();
+        PyThread_tss_set(&VM2RecursionDepth, (void *)previous_depth);
         return -1;
     }
     Py_ssize_t pc = 0;
@@ -761,12 +778,14 @@ static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *local
         Py_XDECREF(final_result);
     }
     Py_LeaveRecursiveCall();
+    PyThread_tss_set(&VM2RecursionDepth, (void *)previous_depth);
     return 0;
 
 error:
     Py_DECREF(stack);
     Py_XDECREF(final_result);
     Py_LeaveRecursiveCall();
+    PyThread_tss_set(&VM2RecursionDepth, (void *)previous_depth);
     return -1;
 }
 
@@ -875,6 +894,11 @@ static struct PyModuleDef VM2Module = {
 };
 
 PyMODINIT_FUNC PyInit__satanobf_vm2(void) {
+    if (!PyThread_tss_is_created(&VM2RecursionDepth) &&
+        PyThread_tss_create(&VM2RecursionDepth) != 0) {
+        PyErr_SetString(PyExc_RuntimeError, "Unable to initialize SVM2 recursion state");
+        return NULL;
+    }
     VM2FunctionType.tp_name = "_satanobf_vm2.VMFunction";
     VM2FunctionType.tp_basicsize = sizeof(VM2Function);
     VM2FunctionType.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;

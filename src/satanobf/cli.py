@@ -203,6 +203,8 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
         raise SatanObfError("--compile-cython and --runtime vm/vm2 are separate native backends; choose one.")
     if args.runtime == "vm2" and args.license_public_key:
         raise SatanObfError("SVM2 does not support embedded license guards yet; use --runtime vm or python.")
+    if args.runtime == "vm2" and args.pack != "zlib":
+        raise SatanObfError("SVM2 currently requires zlib packing; --pack none is not supported.")
     if args.input.is_dir() and args.compile_cython:
         raise SatanObfError("--compile-cython currently compiles one .py module per invocation.")
     if args.input.is_file():

@@ -81,7 +81,9 @@ jobs:
         env:
           EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          $match = Select-String -Path pyproject.toml -Pattern '^version\s*=\s*"([^"]+)"'
+          if (-not $match) { throw "Unable to read package version from pyproject.toml." }
+          $version = $match.Matches[0].Groups[1].Value
           if ($version -ne $env:EXPECTED_VERSION) { throw "Package version does not match release version." }
       - name: Install SATANOBF and test dependencies
         run: python -m pip install ".[dev]"
