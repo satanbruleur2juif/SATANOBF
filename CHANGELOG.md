@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2.1.0] - 2026-12-14
 
 ### Added
 - Added byte and floating-point constant transformations plus optional conditional control-flow inversion.
@@ -10,6 +10,13 @@
 - Kept private names unchanged when modules are imported as modules or through wildcard imports; reflection-heavy projects receive a warning rather than unsafe rewrites.
 - Added `--verify` to syntax-check generated Python loaders and confirm native runtime artifacts exist without executing protected code.
 - Added `--report` to write a JSON build summary with effective options, per-file sizes, rename counts, warnings and verification status.
+- Added `satanobf check` to scan files against the selected runtime's supported syntax before obfuscation.
+
+### Fixed
+- Moved SVM2 exception-handler storage to dynamically allocated memory to prevent recursive execution from exhausting a fixed-size C stack buffer.
+
+### Tests
+- Passed the full test suite and native runtime build matrix on Windows for CPython 3.9 through 3.14.
 
 ## [2.0.5] - 2026-12-14
 
