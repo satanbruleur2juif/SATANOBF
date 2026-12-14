@@ -8,6 +8,22 @@ SATANOBF is an AST-based Python obfuscator with optional native runtime modes. I
 python -m pip install --upgrade "git+https://github.com/satanbruleur2juif/SATANOBF.git"
 ~~~
 
+## Obfuscate a whole folder without typing its name
+
+Open PowerShell inside the folder you want to protect, then run:
+
+~~~powershell
+satanobf obfuscate-all --level 5 --rename-private --runtime vm --xor
+~~~
+
+The shorter alias is:
+
+~~~powershell
+satanobf all --level 5 --rename-private --runtime vm --xor
+~~~
+
+SATANOBF processes every .py file recursively from the current working directory. By default, the output is written to a sibling folder named `<current-folder>_satanobf`, so generated files are not included in the input scan. You can choose a different output with `-o` or target a folder with `--directory`.
+
 ## Standard source obfuscation
 
 ~~~powershell

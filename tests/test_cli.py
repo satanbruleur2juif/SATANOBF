@@ -42,3 +42,39 @@ def test_cli_rejects_xor_without_vm_runtime(tmp_path: Path):
     source = tmp_path / "input.py"
     source.write_text("VALUE = 1\n", encoding="utf-8")
     assert main(["obfuscate", str(source), "--xor", "-o", str(tmp_path / "dist")]) == 2
+
+
+def test_obfuscate_all_uses_current_directory_without_folder_argument(tmp_path: Path, monkeypatch):
+    from satanobf.cli import main
+
+    project = tmp_path / "my_project"
+    nested = project / "package"
+    nested.mkdir(parents=True)
+    (project / "main.py").write_text("MESSAGE = 'root source'\n", encoding="utf-8")
+    (nested / "worker.py").write_text("VALUE = 40 + 2\n", encoding="utf-8")
+    (project / "notes.txt").write_text("not Python", encoding="utf-8")
+    monkeypatch.chdir(project)
+
+    assert main(["obfuscate-all", "--level", "5"]) == 0
+
+    output = tmp_path / "my_project_satanobf"
+    assert (output / "main.py").is_file()
+    assert (output / "package" / "worker.py").is_file()
+    assert not (output / "notes.txt").exists()
+    assert (output / "satanobf_runtime.py").is_file()
+
+
+def test_all_alias_accepts_vm_xor_without_folder_argument(tmp_path: Path, monkeypatch):
+    from satanobf.cli import main
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "main.py").write_text("RESULT = 6 * 7\n", encoding="utf-8")
+    monkeypatch.chdir(project)
+
+    assert main(["all", "--level", "5", "--runtime", "vm", "--xor"]) == 0
+
+    output = tmp_path / "project_satanobf"
+    assert (output / "main.py").is_file()
+    runtime_files = list(output.glob("_satanobf_vm*.pyd")) or list(output.glob("_satanobf_vm*.so"))
+    assert len(runtime_files) == 1

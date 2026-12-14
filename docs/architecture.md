@@ -26,6 +26,10 @@ AST source generation and compile() validation
 output source + runtime facade + optional native extension
 ~~~
 
+## Batch command
+
+`satanobf obfuscate-all` (alias `satanobf all`) uses the current working directory by default and processes every Python file recursively. The default output is a sibling directory, which prevents output files from being mistaken for fresh inputs on repeated runs. An alternate input can be supplied through `--directory`.
+
 ## Levels
 
 | Level | Passes |

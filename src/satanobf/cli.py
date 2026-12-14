@@ -38,32 +38,50 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subs = parser.add_subparsers(dest="command", required=True)
 
+    def add_obfuscation_options(command_parser: argparse.ArgumentParser, *, output_default: Optional[Path]) -> None:
+        command_parser.add_argument("-o", "--output", type=Path, default=output_default,
+                                    help="Output .py file or directory.")
+        command_parser.add_argument("-l", "--level", type=int, choices=range(1, 6), default=3,
+                                    help="Obfuscation level 1-5 (default: 3).")
+        command_parser.add_argument("--no-rename-locals", action="store_true", help="Disable local variable renaming.")
+        command_parser.add_argument("--rename-builtins", action="store_true", help="Alias unshadowed builtins to names such as v1 and v2.")
+        command_parser.add_argument("--rename-private", action="store_true", help="Rename private functions, classes, methods and their internal arguments.")
+        command_parser.add_argument("--no-rename-builtins", action="store_true", help="Disable builtin aliases, including at levels 4 and 5.")
+        command_parser.add_argument("--strings", action="store_true", help="Force XOR string encoding on.")
+        command_parser.add_argument("--numbers", action="store_true", help="Force integer encoding on.")
+        command_parser.add_argument("--runtime", choices=("python", "native", "vm", "none"), default="python",
+                                    help="python/native = literal decoder; vm = .py loader plus native CPython-VM launcher (.pyd on Windows).")
+        command_parser.add_argument("--pack", choices=("zlib", "none"), default="zlib",
+                                    help="Compress VM payload before encoding it (default: zlib).")
+        command_parser.add_argument("--xor", action="store_true",
+                                    help="Use the native BLAKE2s-derived XOR VM format instead of AES-GCM; requires --runtime vm.")
+        command_parser.add_argument("--pyc", action="store_true", help="Also compile output to ordinary Python bytecode (.pyc).")
+        command_parser.add_argument("--map-file", type=Path, help="Write the private reverse-name mapping JSON.")
+        command_parser.add_argument("--copy-data", action="store_true", help="Copy non-Python data files (opt-in).")
+        command_parser.add_argument("--license-public-key", type=Path, help="Embed an Ed25519 public key and require a signed license at runtime.")
+        command_parser.add_argument("--license-file-name", default="SATANOBF.license", help="License filename expected beside the protected script.")
+        command_parser.add_argument("--license-product", default="SATANOBF protected script", help="Product identifier required in the signed license.")
+        command_parser.add_argument("--compile-cython", action="store_true", help="Compile this single transformed module into a Cython native extension.")
+        command_parser.add_argument("--cython-optimize", type=int, choices=range(4), default=3, help="C compiler optimization level 0-3 for --compile-cython.")
+        command_parser.add_argument("--themida-exe", type=Path, help="Optional Windows Themida.exe path (requires --compile-cython and --themida-project).")
+        command_parser.add_argument("--themida-project", type=Path, help="Themida project file (.tmd/.tm) configured for the generated .pyd.")
+
     obf = subs.add_parser("obfuscate", help="Obfuscate a .py file or a project directory.")
     obf.add_argument("input", type=Path, help="Input Python file or project directory.")
-    obf.add_argument("-o", "--output", type=Path, default=Path("dist"), help="Output .py file or directory (default: dist).")
-    obf.add_argument("-l", "--level", type=int, choices=range(1, 6), default=3, help="Obfuscation level 1-5 (default: 3).")
-    obf.add_argument("--no-rename-locals", action="store_true", help="Disable local variable renaming.")
-    obf.add_argument("--rename-builtins", action="store_true", help="Alias unshadowed builtins to names such as v1 and v2.")
-    obf.add_argument("--rename-private", action="store_true", help="Rename private functions, classes, methods and their internal arguments.")
-    obf.add_argument("--no-rename-builtins", action="store_true", help="Disable builtin aliases, including at levels 4 and 5.")
-    obf.add_argument("--strings", action="store_true", help="Force XOR string encoding on.")
-    obf.add_argument("--numbers", action="store_true", help="Force integer encoding on.")
-    obf.add_argument("--runtime", choices=("python", "native", "vm", "none"), default="python",
-                     help="python/native = literal decoder; vm = .py loader plus native CPython-VM launcher (.pyd on Windows).")
-    obf.add_argument("--pack", choices=("zlib", "none"), default="zlib",
-                     help="Compress VM payload before encoding it (default: zlib).")
-    obf.add_argument("--xor", action="store_true",
-                     help="Use the native BLAKE2s-derived XOR VM format instead of AES-GCM; requires --runtime vm.")
-    obf.add_argument("--pyc", action="store_true", help="Also compile output to ordinary Python bytecode (.pyc).")
-    obf.add_argument("--map-file", type=Path, help="Write the private reverse-name mapping JSON.")
-    obf.add_argument("--copy-data", action="store_true", help="Copy non-Python data files (opt-in).")
-    obf.add_argument("--license-public-key", type=Path, help="Embed an Ed25519 public key and require a signed license at runtime.")
-    obf.add_argument("--license-file-name", default="SATANOBF.license", help="License filename expected beside the protected script.")
-    obf.add_argument("--license-product", default="SATANOBF protected script", help="Product identifier required in the signed license.")
-    obf.add_argument("--compile-cython", action="store_true", help="Compile this single transformed module into a Cython native extension.")
-    obf.add_argument("--cython-optimize", type=int, choices=range(4), default=3, help="C compiler optimization level 0-3 for --compile-cython.")
-    obf.add_argument("--themida-exe", type=Path, help="Optional Windows Themida.exe path (requires --compile-cython and --themida-project).")
-    obf.add_argument("--themida-project", type=Path, help="Themida project file (.tmd/.tm) configured for the generated .pyd.")
+    add_obfuscation_options(obf, output_default=Path("dist"))
+
+    obf_all = subs.add_parser(
+        "obfuscate-all",
+        aliases=["all"],
+        help="Obfuscate every .py file in the current folder and its subfolders.",
+    )
+    obf_all.add_argument(
+        "--directory",
+        type=Path,
+        default=Path.cwd(),
+        help="Folder to process (default: current working directory).",
+    )
+    add_obfuscation_options(obf_all, output_default=None)
 
     runtime = subs.add_parser("build-runtime", help="Compile the native runtime extension for this Python/platform.")
     runtime.add_argument("-o", "--output", type=Path, default=Path("dist"), help="Output directory (default: dist).")
@@ -312,6 +330,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "obfuscate":
+            return _run_obfuscate(args)
+        if args.command in {"obfuscate-all", "all"}:
+            args.input = args.directory
+            if args.output is None:
+                source_root = args.input.resolve()
+                args.output = source_root.parent / f"{source_root.name}_satanobf"
             return _run_obfuscate(args)
         if args.command == "build-runtime":
             if args.kind in {"native", "both"}:
