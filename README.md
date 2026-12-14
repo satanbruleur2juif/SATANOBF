@@ -1,4 +1,4 @@
-# SATANOBF 1.6.0
+# SATANOBF 2.0.0
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
 
@@ -50,7 +50,7 @@ Expected output:
 - `dist\_satanobf_vm.cp314-win_amd64.pyd` — native runtime for the active Python 3.14 x64 installation (the exact filename varies).
 
 
-AES-256-GCM encrypts the marshalled Python code object. The loader contains only the ciphertext as byte values (base 256); the decryption key is stored as masked byte values and decoded through short generated names such as v1 and v2. Zlib compression is applied before encryption when the zlib pack mode is selected.
+AES-256-GCM encrypts the marshalled Python code object. The loader contains the ciphertext in the custom Base512 private-use-symbol representation; the decryption key is stored as masked bytes and decoded through short generated names such as v1 and v2. Zlib compression is applied before encryption when the zlib pack mode is selected.
 
 The loader authenticates and decrypts the payload with AES-GCM, applies bounded decompression, and then passes the marshalled code object to the native CPython runtime. The companion .pyd is checked against an integrity digest embedded directly in the .py loader. SATANOBF does not create .sha256 sidecars or a SHA256SUMS.txt release asset. Existing native runtimes are reused only after the current interpreter loads the required native entrypoint; otherwise SATANOBF rebuilds the extension from packaged C source. On Windows this needs compatible Microsoft C++ Build Tools.
 
@@ -69,6 +69,22 @@ The optional `--xor` mode selects the native BLAKE2s-derived XOR container inste
 ~~~powershell
 satanobf obfuscate .\mon_projet --level 5 --rename-private --runtime vm --xor --pack zlib -o .\dist
 ~~~
+
+## Custom native SVM2 interpreter
+
+SVM2 is a separate native C instruction interpreter. It compiles a documented subset of Python syntax into SATANOBF's own versioned instruction format; the runtime does not deserialize marshal data or call PyEval_EvalCode.
+
+~~~powershell
+satanobf obfuscate .\main.py --level 5 --rename-private --runtime vm2 -o .\dist
+satanobf all --level 5 --rename-private --runtime vm2
+satanobf build-runtime --kind vm2 -o .\runtime
+~~~
+
+SVM2 currently supports module code, required positional/keyword function parameters without closures, assignments and unpacking, arithmetic and basic comparisons, boolean expressions, if/while/for (including loop-else), positional and keyword calls, common collections, attributes, indexing and slices, f-strings, and absolute imports. Unsupported syntax is rejected during compilation with a source location rather than silently emitted.
+
+The first release does not support classes, exception handling, context managers, async code, generators, lambdas, comprehensions, decorators, closures, relative or wildcard imports, chained comparisons, default or variadic function parameters, assert/raise, global/nonlocal, annotations, starred call arguments, dictionary unpacking, or augmented assignment to attributes/subscripts. SVM2 requires zlib packing and does not currently embed the offline license guard; it rejects --pack none and --license-public-key. Keep the legacy --runtime vm mode for broader compatibility with ordinary Python syntax.
+
+The SVM2 payload is compressed and encrypted with AES-256-GCM. The generated loader uses a custom Base512 representation and verifies the native runtime against an inline SHA-256 digest. The AES key must still be present in the client-side loader; an analyst controlling the machine can recover it. Base512 is an encoding, not encryption, and the native extension remains specific to the target CPython ABI and platform. SVM2 is a custom bytecode interpreter, not a standalone Python implementation and not a guarantee that code cannot be recovered.
 
 ## Levels
 
@@ -112,11 +128,11 @@ python -m pip install -e ".[dev]"
 python -m pytest
 ~~~
 
-The tests cover AST transformations, runtime decoding, native extension builds, AES-GCM VM payload execution, decryption failures, inline runtime verification, and signed-license validation.
+The tests cover AST transformations, runtime decoding, native extension builds, legacy VM payload execution, SVM2 compilation and native execution, unsupported-syntax rejection, payload/runtime tampering, inline runtime verification, and signed-license validation.
 
 ## Limitations and responsible use
 
-Standard source obfuscation raises the effort required for casual inspection. VM mode adds AES-256-GCM encryption, but its decryption key remains in the client-side loader and can be recovered by someone who controls the machine. Neither mode makes client-side code impossible to recover.
+Standard source obfuscation raises the effort required for casual inspection. VM mode adds AES-256-GCM encryption, but its decryption key remains in the client-side loader and can be recovered by someone who controls the machine. Neither mode makes client-side code impossible to recover. SVM2 deliberately supports a smaller Python subset than the legacy CPython-VM mode.
 
 ## License
 

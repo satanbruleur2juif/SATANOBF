@@ -30,6 +30,16 @@ output source + runtime facade + optional native extension
 
 `satanobf obfuscate-all` (alias `satanobf all`) uses the current working directory by default and processes every Python file recursively. The default output is a sibling directory, which prevents output files from being mistaken for fresh inputs on repeated runs. An alternate input can be supplied through `--directory`.
 
+## SVM2 custom interpreter
+
+The opt-in --runtime vm2 path compiles source into a versioned SVM2 instruction stream in vm2.py. The loader compresses the serialized instruction data, encrypts it with AES-256-GCM, encodes the resulting bytes with the custom Base512 alphabet, and checks the companion _satanobf_vm2 extension against an inline SHA-256 digest.
+
+The native vm2_runtime.c extension parses the SVM2 payload and executes its own instruction dispatch loop using Python C-API objects. It does not deserialize CPython marshal code objects and does not call PyEval_EvalCode. It remains a CPython extension and therefore requires a build for each target Python ABI, operating system, and architecture.
+
+The first SVM2 subset includes module code, required positional/keyword functions without closures, assignments/unpacking, arithmetic, basic comparisons, booleans, if/while/for with loop-else, positional/keyword calls, common collections, attributes, indexing/slices, f-strings, and absolute imports. Local-name tables preserve Python's function-local binding behavior, and nested interpreter calls use CPython's recursion guard. Unsupported AST constructs are rejected with a line/column diagnostic. Classes, exceptions, context managers, async/generators, lambdas, comprehensions, decorators, closures, relative/wildcard imports, chained comparisons, default/variadic function signatures, raise/assert, global/nonlocal, annotations, starred call arguments, dictionary unpacking, and augmented attribute/subscript assignment are outside the initial subset.
+
+AES-GCM authenticates the payload, but the decryption key is included in the offline loader and can be recovered by someone controlling the client machine. Base512 is an encoding, not encryption. SVM2 raises reverse-engineering effort; it does not provide unrecoverable client-side secrecy.
+
 ## Levels
 
 | Level | Passes |
@@ -61,6 +71,6 @@ Built-in aliasing uses a whole-module binding scan. A built-in is only aliased w
 - Public APIs, class attributes, imports, and general module globals are not renamed. Private definitions and their internal arguments can be renamed with `--rename-private`.
 - Local renaming is skipped for dynamic scope access, lambdas, comprehensions, assignment expressions, pattern matching, nonlocal, frame introspection, and nested classes.
 - String and integer encoding is reversible at runtime; it is not cryptographic encryption.
-- The native runtime only accelerates decoding. It does not virtualize arbitrary Python functions or encrypt all code objects.
+- The standard native runtime only accelerates literal decoding. The legacy VM runtime executes CPython-marshalled code objects. SVM2 has a custom instruction interpreter but supports only its documented Python subset.
 - The optional .pyc output is ordinary version-specific Python bytecode.
 - Comments and formatting are not preserved because source is regenerated from the AST.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satanobf"
-version = "1.7.0"
+version = "2.0.0"
 description = "AST-based Python source obfuscator with an optional native runtime"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -42,7 +42,7 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-satanobf = ["py.typed", "runtime.py", "native_runtime.c", "vm_runtime.c"]
+satanobf = ["py.typed", "runtime.py", "native_runtime.c", "vm_runtime.c", "vm2.py", "vm2_runtime.c"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

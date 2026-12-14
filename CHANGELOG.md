@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.0.0] - 2026-12-14
+
+### Added
+- Added SVM2, a versioned custom instruction format compiled from a documented Python AST subset.
+- Added a native C instruction interpreter that executes SVM2 bytecode without CPython marshal code objects or PyEval_EvalCode.
+- Added AES-256-GCM authenticated payload encryption, zlib compression, a custom Base512 loader representation, and inline SHA-256 verification of the matching native runtime.
+- Added --runtime vm2, build-runtime --kind vm2, and shared-runtime support for multi-file projects and the current-directory all command.
+- Added regression tests for interpreter operations, function calls, local-name binding, loop-else behavior, imports, recursion limits, payload/runtime tampering, and unsupported syntax.
+- Added Windows native build and release coverage for CPython 3.9 through 3.14.
+
+### Compatibility and limitations
+- SVM2 is a custom bytecode interpreter, not a standalone Python implementation. It remains a CPython C extension tied to the target ABI/platform.
+- SVM2 intentionally supports a limited Python subset and rejects unsupported syntax during compilation. Use legacy --runtime vm for broader Python syntax compatibility.
+- The SVM2 AES-GCM key is present in the generated offline loader and can be recovered by someone controlling the client machine. Base512 is an encoding, not encryption.
+- Legacy --runtime vm remains CPython-marshal based and is not the SVM2 interpreter.
+
 ## [1.7.0] - 2026-12-14
 
 ### Added
