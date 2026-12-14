@@ -77,7 +77,7 @@ keyword_mapping = dict(alpha=1, beta=2, gamma=3)
 keyword_order = list(keyword_mapping)
 """
     program = compile_source(source)
-    assert program["version"] == 2
+    assert program["version"] == 3
     assert program["code"]
     assert all(isinstance(item[0], int) for item in program["code"])
 
@@ -363,3 +363,95 @@ def test_svm2_rejects_future_imports_instead_of_binding_them_as_names():
 def test_svm2_rejects_python_compile_errors_before_emitting_bytecode():
     with pytest.raises(VM2CompileError, match="Unable to parse source"):
         compile_source("print(value=1, value=2)\n")
+
+
+
+def test_svm2_supports_try_except_else_and_exception_binding(tmp_path: Path, vm2_native_runtime):
+    source = """
+try:
+    result = 10 / 0
+except ZeroDivisionError as error:
+    caught = type(error).__name__
+else:
+    caught = "not caught"
+"""
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "try.py")}
+    vm2_native_runtime.run(create_vm2_payload(source), namespace)
+    assert namespace["caught"] == "ZeroDivisionError"
+    assert "error" not in namespace
+
+
+def test_svm2_supports_multiple_exception_handlers_and_reraises_unmatched(tmp_path: Path, vm2_native_runtime):
+    source = """
+try:
+    int("not a number")
+except ZeroDivisionError:
+    RESULT = "zero"
+except ValueError as error:
+    RESULT = str(error.__class__.__name__)
+"""
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "handlers.py")}
+    vm2_native_runtime.run(create_vm2_payload(source), namespace)
+    assert namespace["RESULT"] == "ValueError"
+
+    unmatched = "try:\\n    raise ValueError('bad')\\nexcept TypeError:\\n    pass\\n"
+    with pytest.raises(VM2CompileError, match="Unsupported statement: Raise"):
+        compile_source(unmatched)
+
+
+def test_svm2_supports_exception_handling_inside_a_loop(tmp_path: Path, vm2_native_runtime):
+    source = """
+values = []
+for item in range(3):
+    try:
+        if item == 1:
+            break
+        values.append(item)
+    except ValueError:
+        values.append(99)
+"""
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "loop_try.py")}
+    vm2_native_runtime.run(create_vm2_payload(source), namespace)
+    assert namespace["values"] == [0]
+
+
+def test_svm2_supports_classes_methods_and_inheritance(tmp_path: Path, vm2_native_runtime):
+    source = """
+class Base:
+    offset = 3
+    def add(self, value):
+        return self.offset + value
+
+class Child(Base):
+    offset = 5
+    def multiply(self, value):
+        return self.add(value) * 2
+
+instance = Child()
+RESULT = instance.multiply(4)
+"""
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "classes.py")}
+    vm2_native_runtime.run(create_vm2_payload(source), namespace)
+    assert namespace["RESULT"] == 18
+    assert namespace["Child"].__module__ == "__main__"
+
+
+def test_svm2_class_body_can_read_previously_assigned_class_names(tmp_path: Path, vm2_native_runtime):
+    source = """
+class Settings:
+    BASE = 20
+    VALUE = BASE + 22
+RESULT = Settings.VALUE
+"""
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "class_scope.py")}
+    vm2_native_runtime.run(create_vm2_payload(source), namespace)
+    assert namespace["RESULT"] == 42
+
+
+def test_svm2_rejects_try_finally_and_unsupported_class_features():
+    with pytest.raises(VM2CompileError, match="try/finally"):
+        compile_source("try:\\n    value = 1\\nfinally:\\n    value = 2\\n")
+    with pytest.raises(VM2CompileError, match="Class decorators"):
+        compile_source("@decorator\\nclass Example:\\n    pass\\n")
+    with pytest.raises(VM2CompileError, match="zero-argument super"):
+        compile_source("class Example:\\n    def method(self):\\n        return super()\\n")
