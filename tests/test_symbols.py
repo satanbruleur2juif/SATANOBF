@@ -62,13 +62,13 @@ def test_private_renaming_skips_reflection_heavy_file():
 
 def test_global_in_nested_function_is_not_renamed_with_outer_argument():
     source = (
-        "_VALUE = 41\\n"
-        "def _outer(_VALUE):\\n"
-        "    def read_global():\\n"
-        "        global _VALUE\\n"
-        "        return _VALUE\\n"
-        "    return read_global()\\n"
-        "RESULT = _outer(99)\\n"
+        "_VALUE = 41\n"
+        "def _outer(_VALUE):\n"
+        "    def read_global():\n"
+        "        global _VALUE\n"
+        "        return _VALUE\n"
+        "    return read_global()\n"
+        "RESULT = _outer(99)\n"
     )
     result = obfuscate_source(source, options=ObfuscationOptions(rename_private=True))
     assert run(result.code)["RESULT"] == 41
