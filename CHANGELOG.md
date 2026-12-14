@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.0.5] - 2026-12-14
+
+### Fixed
+- Fixed nested private-function renaming when an inner function declares a name as global.
+- Released the active SVM2 for-loop iterator when a loop exits through break.
+- Matched Python's NameError and UnboundLocalError behavior when SVM2 executes del on a missing name.
+- Rejected future imports in SVM2 rather than treating them as ordinary runtime imports.
+- Validated source with CPython's compiler before generating SVM2 instructions, including duplicate keyword arguments and other compile-time errors.
+
+### Tests
+- Added regression coverage for nested global bindings, loop-break cleanup, deletion errors, future imports, and invalid call syntax.
+- Updated the native runtime workflow to test the exact pushed commit on the stable and development branches.
+
 ## [2.0.0] - 2026-12-14
 
 ### Added

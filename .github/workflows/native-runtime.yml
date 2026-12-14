@@ -3,7 +3,7 @@ name: Native runtime builds
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, "v2.0.5-dev"]
     paths:
       - "src/satanobf/cli.py"
       - "src/satanobf/native_runtime.c"
@@ -37,9 +37,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Git SHA-256 init failed" }
           git remote add origin "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git"
           $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:GITHUB_TOKEN"))
-          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin main
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 origin "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { throw "Git SHA-256 fetch failed" }
-          git checkout -B main FETCH_HEAD
+          git checkout -B tested FETCH_HEAD
           if ($LASTEXITCODE -ne 0) { throw "Git checkout failed" }
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
