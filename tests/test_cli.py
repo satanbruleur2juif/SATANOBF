@@ -92,3 +92,49 @@ def test_build_runtime_all_builds_every_native_runtime(tmp_path: Path, monkeypat
 
     assert cli.main(["build-runtime", "--kind", "all", "-o", str(tmp_path)]) == 0
     assert called == ["helper", "native", "vm", "vm2"]
+
+
+
+def test_check_vm2_reports_unsupported_syntax(tmp_path: Path, capsys):
+    source = tmp_path / "input.py"
+    source.write_text(
+        "try:\n    value = 1\nexcept Exception:\n    value = 2\n",
+        encoding="utf-8",
+    )
+    assert main(["check", str(source), "--runtime", "vm2"]) == 2
+    output = capsys.readouterr().err
+    assert "Unsupported statement: Try" in output
+    assert str(source) in output
+
+
+def test_cli_build_report_contains_transform_summary(tmp_path: Path):
+    import json
+
+    source = tmp_path / "input.py"
+    output = tmp_path / "dist"
+    report = tmp_path / "reports" / "build.json"
+    source.write_text("def _hidden(value):\n    return value + 1\nRESULT = _hidden(4)\n", encoding="utf-8")
+
+    assert main([
+        "obfuscate", str(source), "--level", "5", "--rename-private",
+        "--report", str(report), "-o", str(output),
+    ]) == 0
+
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["runtime"] == "python"
+    assert data["summary"]["files"] == 1
+    assert data["summary"]["renamed_items"] > 0
+    assert data["files"][0]["output_bytes"] > 0
+    assert data["files"][0]["warnings"] == []
+
+
+def test_cli_verify_checks_generated_python_and_runtime_helper(tmp_path: Path):
+    source = tmp_path / "input.py"
+    output = tmp_path / "dist"
+    source.write_text("MESSAGE = 'hello'\n", encoding="utf-8")
+
+    assert main([
+        "obfuscate", str(source), "--level", "5", "--verify", "-o", str(output),
+    ]) == 0
+    assert (output / "input.py").is_file()
+    assert (output / "satanobf_runtime.py").is_file()

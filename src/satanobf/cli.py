@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import py_compile
 import shutil
@@ -17,7 +18,7 @@ from .core import ObfuscationOptions, obfuscate_file, obfuscate_project, obfusca
 from .exceptions import SatanObfError
 from .native import build_native_runtime, build_vm_runtime, build_vm2_runtime
 from .vm import create_vm_payload, render_vm_loader
-from .vm2 import create_vm2_payload, render_vm2_loader
+from .vm2 import VM2CompileError, compile_source, create_vm2_payload, render_vm2_loader
 from .cython_backend import build_cython_module, protect_with_themida, render_cython_loader
 from .licensing import generate_keypair, get_machine_id, issue_license, load_public_key, verify_license
 
@@ -59,6 +60,8 @@ def _build_parser() -> argparse.ArgumentParser:
         command_parser.add_argument("--pyc", action="store_true", help="Also compile output to ordinary Python bytecode (.pyc).")
         command_parser.add_argument("--map-file", type=Path, help="Write the private reverse-name mapping JSON.")
         command_parser.add_argument("--copy-data", action="store_true", help="Copy non-Python data files (opt-in).")
+        command_parser.add_argument("--verify", action="store_true", help="Syntax-check generated Python files and confirm required native artifacts exist.")
+        command_parser.add_argument("--report", nargs="?", const=Path("satanobf-report.json"), type=Path, help="Write a JSON build report (default: satanobf-report.json).")
         command_parser.add_argument("--license-public-key", type=Path, help="Embed an Ed25519 public key and require a signed license at runtime.")
         command_parser.add_argument("--license-file-name", default="SATANOBF.license", help="License filename expected beside the protected script.")
         command_parser.add_argument("--license-product", default="SATANOBF protected script", help="Product identifier required in the signed license.")
@@ -89,8 +92,9 @@ def _build_parser() -> argparse.ArgumentParser:
     runtime.add_argument("--kind", choices=("native", "vm", "vm2", "both", "all"), default="native",
                          help="Build native decoder, legacy CPython VM, SVM2 interpreter, both legacy components, or all.")
 
-    check = subs.add_parser("check", help="Syntax-check Python files without modifying them.")
+    check = subs.add_parser("check", help="Check Python syntax and optional runtime compatibility without modifying files.")
     check.add_argument("input", type=Path)
+    check.add_argument("--runtime", choices=("python", "vm2"), default="python", help="Also validate against the selected runtime subset.")
     lic = subs.add_parser("license", help="Create and verify offline Ed25519 licenses.")
     lic_sub = lic.add_subparsers(dest="license_command", required=True)
     lic_sub.add_parser("machine-id", help="Print this machine's hashed activation identifier.")
@@ -169,7 +173,7 @@ def _compile_pyc(source_file: Path) -> Path:
     return target
 
 
-def _check(input_path: Path) -> int:
+def _check(input_path: Path, *, runtime: str = "python") -> int:
     if not input_path.exists():
         raise SatanObfError(f"Input does not exist: {input_path}")
     files = [input_path] if input_path.is_file() else []
@@ -180,11 +184,91 @@ def _check(input_path: Path) -> int:
     files.sort()
     if not files:
         raise SatanObfError(f"No Python files found in: {input_path}")
+
+    failures = []
     for file in files:
-        with tokenize.open(str(file)) as stream:
-            compile(stream.read(), str(file), "exec")
-    print(f"Validated {len(files)} Python file(s).")
+        try:
+            with tokenize.open(str(file)) as stream:
+                source = stream.read()
+            compile(source, str(file), "exec")
+            if runtime == "vm2":
+                compile_source(source)
+        except (OSError, UnicodeError, SyntaxError, VM2CompileError, ValueError) as exc:
+            failures.append((file, exc))
+
+    if failures:
+        for file, exc in failures:
+            print(f"ERROR [{file}]: {exc}", file=sys.stderr)
+        print(f"Compatibility check failed for {len(failures)} of {len(files)} Python file(s).", file=sys.stderr)
+        return 2
+
+    runtime_label = "Python syntax" if runtime == "python" else "Python syntax and SVM2 compatibility"
+    print(f"Validated {len(files)} Python file(s) ({runtime_label}).")
     return 0
+
+
+def _verify_outputs(python_paths: Sequence[Path], required_artifacts: Sequence[Path]) -> None:
+    checked = 0
+    for path in python_paths:
+        if not path.is_file():
+            raise SatanObfError(f"Generated Python file is missing: {path}")
+        with tokenize.open(str(path)) as stream:
+            compile(stream.read(), str(path), "exec")
+        checked += 1
+    for path in required_artifacts:
+        if not path.is_file() or path.stat().st_size == 0:
+            raise SatanObfError(f"Generated runtime artifact is missing or empty: {path}")
+    print(f"Verification passed: {checked} Python file(s) and {len(required_artifacts)} runtime artifact(s).")
+
+
+def _write_build_report(
+    report_path: Path,
+    *,
+    args: argparse.Namespace,
+    results: dict,
+    generated_paths: dict,
+    runtime_artifacts: Sequence[Path],
+    verification: str,
+) -> None:
+    entries = []
+    for name, result in sorted(results.items()):
+        source_path = args.input if args.input.is_file() else args.input / Path(name)
+        output_path = generated_paths.get(name)
+        entries.append({
+            "path": name,
+            "source_bytes": source_path.stat().st_size if source_path.is_file() else None,
+            "output_path": str(output_path) if output_path else None,
+            "output_bytes": output_path.stat().st_size if output_path and output_path.is_file() else None,
+            "mapped_scopes": len(result.mapping),
+            "renamed_items": sum(len(values) for values in result.mapping.values()),
+            "warnings": list(result.warnings),
+        })
+    payload = {
+        "tool": "SATANOBF",
+        "version": __version__,
+        "runtime": args.runtime,
+        "level": args.level,
+        "options": {
+            "rename_private": args.rename_private,
+            "rename_builtins": args.rename_builtins,
+            "xor": args.xor,
+            "pack": args.pack,
+            "compile_cython": args.compile_cython,
+            "copy_data": args.copy_data,
+        },
+        "verification": verification,
+        "runtime_artifacts": [str(path) for path in runtime_artifacts],
+        "summary": {
+            "files": len(entries),
+            "warnings": sum(len(entry["warnings"]) for entry in entries),
+            "mapped_scopes": sum(entry["mapped_scopes"] for entry in entries),
+            "renamed_items": sum(entry["renamed_items"] for entry in entries),
+        },
+        "files": entries,
+    }
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Build report: {report_path}")
 
 
 def _run_obfuscate(args: argparse.Namespace) -> int:
@@ -193,6 +277,8 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
     selected = _selected_options(args)
     vm_runtime_file: Optional[Path] = None
     vm2_runtime_file: Optional[Path] = None
+    generated_paths: dict[str, Path] = {}
+    runtime_artifacts: list[Path] = []
     if args.xor and args.runtime != "vm":
         raise SatanObfError("--xor requires --runtime vm.")
     if bool(args.themida_exe) != bool(args.themida_project):
@@ -233,6 +319,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                 encoding="utf-8",
             )
             print(f"Created VM bootstrap: {destination}")
+            generated_paths[args.input.name] = destination
         elif args.runtime == "vm2":
             with tokenize.open(str(args.input)) as stream:
                 source_text = stream.read()
@@ -246,6 +333,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                 encoding="utf-8",
             )
             print(f"Created SVM2 loader: {destination}")
+            generated_paths[args.input.name] = destination
         elif args.compile_cython:
             with tokenize.open(str(args.input)) as stream:
                 source_text = stream.read()
@@ -264,10 +352,12 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             )
             print(f"Created Cython loader: {destination}")
             print(f"Compiled native module: {binary_file}")
+            runtime_artifacts.append(binary_file)
         else:
             result = obfuscate_file(args.input, destination, options=selected)
             print(f"Created: {destination}")
         results = {args.input.name: result}
+        generated_paths.setdefault(args.input.name, destination)
         if args.pyc:
             print(f"Compiled: {_compile_pyc(destination)}")
     elif args.input.is_dir():
@@ -301,6 +391,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                     payload, runtime_relative, runtime_sha256
                 )
                 destination.write_text(loader, encoding="utf-8")
+                generated_paths[relative] = destination
                 print(f"Created encrypted loader: {destination}")
                 if args.pyc:
                     print(f"Compiled: {_compile_pyc(destination)}")
@@ -327,12 +418,14 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                 payload = create_vm2_payload(result.code)
                 loader = render_vm2_loader(payload, runtime_relative, runtime_sha256)
                 destination.write_text(loader, encoding="utf-8")
+                generated_paths[relative] = destination
                 print(f"Created SVM2 loader: {destination}")
                 if args.pyc:
                     print(f"Compiled: {_compile_pyc(destination)}")
             print(f"Created {len(results)} SVM2 Python file(s) using one native runtime in: {output_root}")
         else:
             results = obfuscate_project(args.input, output_root, options=selected)
+            generated_paths.update({relative: output_root / Path(relative) for relative in results})
             print(f"Created {len(results)} Python file(s) in: {output_root}")
             if args.pyc:
                 for relative in sorted(results):
@@ -345,6 +438,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
     if args.runtime == "vm":
         if vm_runtime_file is None:
             raise RuntimeError("VM runtime was not built.")
+        runtime_artifacts.append(vm_runtime_file)
         print(f"Native VM runtime: {vm_runtime_file}")
         if args.xor:
             print("Payload: BLAKE2s-derived XOR masking with an integrity tag; this is obfuscation, not strong encryption.")
@@ -355,15 +449,18 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
     elif args.runtime == "vm2":
         if vm2_runtime_file is None:
             raise RuntimeError("SVM2 native runtime was not built.")
+        runtime_artifacts.append(vm2_runtime_file)
         print(f"Native SVM2 runtime: {vm2_runtime_file}")
         print("Payload: custom SVM2 instructions compressed with zlib, encrypted with AES-256-GCM, and represented with Base512 in the .py loader.")
         print("SVM2 runs its own native instruction loop; it does not load marshal code objects or call PyEval_EvalCode.")
         print("Compatibility: supported Python subset only; unsupported syntax is rejected during compilation.")
     elif args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers)):
         runtime_file = _copy_runtime_helper(output_root)
+        runtime_artifacts.append(runtime_file)
         print(f"Runtime: {runtime_file}")
         if args.runtime == "native":
             native_file = build_native_runtime(output_root)
+            runtime_artifacts.append(native_file)
             print(f"Native runtime: {native_file}")
 
     for filename, result in sorted(results.items()):
@@ -372,6 +469,19 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
     if args.map_file:
         write_mapping(args.map_file, results)
         print(f"Private mapping written: {args.map_file}")
+    verification = "not_requested"
+    if args.verify:
+        verification_paths = list(generated_paths.values())
+        helper = output_root / "satanobf_runtime.py" if args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers)) else None
+        if helper is not None and helper.is_file():
+            verification_paths.append(helper)
+        _verify_outputs(verification_paths, runtime_artifacts)
+        verification = "passed"
+    if args.report is not None:
+        _write_build_report(
+            args.report, args=args, results=results, generated_paths=generated_paths,
+            runtime_artifacts=runtime_artifacts, verification=verification,
+        )
     total = sum(len(result.mapping) for result in results.values())
     print(f"SATANOBF {__version__} finished | level={args.level} | mapped scopes={total}")
     return 0
@@ -439,7 +549,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"Machine-bound: {'yes' if payload['machine_id'] else 'no'}")
                 return 0
         if args.command == "check":
-            return _check(args.input)
+            return _check(args.input, runtime=args.runtime)
         if args.command == "info":
             print(f"SATANOBF {__version__}")
             print("Levels: 1=rename locals, 2=+BLAKE2s-derived XOR strings, 3=+XOR integers, 4=+2 seed-derivation rounds and aliases, 5=+3 rounds.")
@@ -448,6 +558,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("Runtime choices: python/native literal decoder, vm legacy CPython launcher, or vm2 native SVM2 interpreter.")
             print("Built-in aliasing is conservative and skips names shadowed anywhere in the module.")
             print("Private renaming: --rename-private renames underscore-prefixed definitions and supported internal call sites; public names stay stable.")
+            print("Validation: check INPUT --runtime vm2 checks compatibility with the current SVM2 subset.")
+            print("Build reports: --report writes per-file transformation counts and warnings; --verify checks generated syntax and artifact presence.")
             print("Cython mode: --compile-cython builds a native extension for one transformed .py module.")
             print("Licensing: satanobf license keygen|issue|verify|machine-id uses offline Ed25519 signatures.")
             print("Themida: optional external post-protection for a compiled Windows .pyd.")

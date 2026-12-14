@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Added a VM2 compatibility preflight to `satanobf check --runtime vm2`, with a diagnostic for each incompatible source file.
+- Added `--verify` to syntax-check generated Python loaders and confirm required native artifacts exist without executing user code.
+- Added optional JSON build reports with per-file sizes, transformation counts, warnings, and artifact paths.
+
 ## [2.0.5] - 2026-12-14
 
 ### Fixed

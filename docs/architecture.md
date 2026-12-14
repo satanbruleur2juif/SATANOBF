@@ -74,3 +74,19 @@ Built-in aliasing uses a whole-module binding scan. A built-in is only aliased w
 - The standard native runtime only accelerates literal decoding. The legacy VM runtime executes CPython-marshalled code objects. SVM2 has a custom instruction interpreter but supports only its documented Python subset.
 - The optional .pyc output is ordinary version-specific Python bytecode.
 - Comments and formatting are not preserved because source is regenerated from the AST.
+
+
+## Build diagnostics
+
+`satanobf check INPUT` validates Python syntax without writing files. Passing
+`--runtime vm2` also asks the SVM2 compiler to validate each source file against
+its currently supported subset. The checker reports one compiler diagnostic per
+incompatible file; it does not claim that VM2 supports all Python syntax.
+
+The optional `--verify` flag compiles each generated Python loader/helper and
+checks that the expected native artifacts exist and are non-empty. It does not
+execute generated programs, since running arbitrary project code during a build
+could trigger side effects.
+
+The optional `--report` flag writes a JSON build summary with per-file sizes,
+mapping counts, warnings, runtime artifact paths, and verification status.

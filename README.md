@@ -120,6 +120,9 @@ satanobf check .\dist
 - `--pyc` additionally creates ordinary Python bytecode in `__pycache__`; it is not an extra security layer.
 - `--map-file private-map.json` writes the reverse-name map. Keep it private.
 - `--copy-data` copies non-Python project data files, excluding common secret files.
+- `check INPUT --runtime vm2` checks Python syntax and reports the first unsupported SVM2 construct in each file before a build.
+- `--verify` syntax-checks generated Python loaders and confirms required native artifacts exist; it does not execute the program.
+- `--report [report.json]` writes a JSON summary with file sizes, transformation counts, warnings, runtime artifacts, and verification status. Keep reports private if file paths are sensitive.
 
 ## Development and tests
 
