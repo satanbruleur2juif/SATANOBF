@@ -30,7 +30,7 @@ OPS = {
     "BUILD_SLICE": 27, "BUILD_SET": 28, "STORE_ATTR": 29, "STORE_ITEM": 30,
     "SETUP_EXCEPT": 31, "POP_EXCEPT": 32, "MATCH_EXCEPT": 33,
     "LOAD_EXCEPT": 34, "CLEAR_EXCEPT": 35, "RERAISE": 36,
-    "MAKE_CLASS": 37,
+    "MAKE_CLASS": 37, "RAISE": 38,
 }
 
 _BINOPS = {
@@ -476,6 +476,14 @@ class _Compiler:
             else:
                 self.expression(node.value)
             self.emit("RETURN")
+        elif isinstance(node, ast.Raise):
+            if node.cause is not None:
+                self.fail(node, "raise from cause is not supported by SVM2 yet")
+            if node.exc is None:
+                self.emit("RERAISE")
+            else:
+                self.expression(node.exc)
+                self.emit("RAISE")
         elif isinstance(node, ast.FunctionDef):
             self.function_definition(node)
         elif isinstance(node, ast.ClassDef):

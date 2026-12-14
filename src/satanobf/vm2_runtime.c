@@ -861,6 +861,18 @@ run_loop:
             active_exception = NULL;
             active_traceback = NULL;
             goto error;
+        } else if (opcode == 38) {
+            PyObject *exception = stack_pop(stack);
+            if (exception == NULL) goto error;
+            if (PyExceptionClass_Check(exception)) {
+                PyErr_SetNone(exception);
+            } else if (PyExceptionInstance_Check(exception)) {
+                PyErr_SetObject((PyObject *)Py_TYPE(exception), exception);
+            } else {
+                PyErr_SetString(PyExc_TypeError, "exceptions must derive from BaseException");
+            }
+            Py_DECREF(exception);
+            goto error;
         } else if (opcode == 37) {
             if (!PyList_Check(argument) || PyList_GET_SIZE(argument) != 3) {
                 PyErr_SetString(PyExc_ValueError, "Malformed SVM2 class instruction");
@@ -1051,7 +1063,7 @@ static PyObject *vm2_run(PyObject *self, PyObject *args) {
     }
     PyObject *version = PyDict_GetItemString(program, "version");
     long version_number = version ? PyLong_AsLong(version) : -1;
-    if (version_number != 2 || PyErr_Occurred()) {
+    if (version_number != 3 || PyErr_Occurred()) {
         Py_DECREF(program);
         PyErr_Clear();
         PyErr_SetString(PyExc_ValueError, "Unsupported SVM2 program version");

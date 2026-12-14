@@ -185,8 +185,8 @@ def test_svm2_loader_rejects_modified_native_runtime(tmp_path: Path, vm2_runtime
 
 
 def test_svm2_rejects_python_features_outside_its_supported_subset():
-    with pytest.raises(VM2CompileError, match="Unsupported statement: Try"):
-        compile_source("try:\n    value = 1\nexcept Exception:\n    value = 2\n")
+    with pytest.raises(VM2CompileError, match="try/finally"):
+        compile_source("try:\n    value = 1\nfinally:\n    value = 2\n")
     with pytest.raises(VM2CompileError, match="Closures are not supported"):
         compile_source(
             "def outer():\n    value = 4\n    def inner():\n        return value\n    return inner()\n"
@@ -394,9 +394,10 @@ except ValueError as error:
     vm2_native_runtime.run(create_vm2_payload(source), namespace)
     assert namespace["RESULT"] == "ValueError"
 
-    unmatched = "try:\\n    raise ValueError('bad')\\nexcept TypeError:\\n    pass\\n"
-    with pytest.raises(VM2CompileError, match="Unsupported statement: Raise"):
-        compile_source(unmatched)
+    unmatched = "try:\n    raise ValueError('bad')\nexcept TypeError:\n    pass\n"
+    namespace = {"__name__": "__main__", "__file__": str(tmp_path / "unmatched.py")}
+    with pytest.raises(ValueError, match="bad"):
+        vm2_native_runtime.run(create_vm2_payload(unmatched), namespace)
 
 
 def test_svm2_supports_exception_handling_inside_a_loop(tmp_path: Path, vm2_native_runtime):
@@ -450,8 +451,8 @@ RESULT = Settings.VALUE
 
 def test_svm2_rejects_try_finally_and_unsupported_class_features():
     with pytest.raises(VM2CompileError, match="try/finally"):
-        compile_source("try:\\n    value = 1\\nfinally:\\n    value = 2\\n")
+        compile_source("try:\n    value = 1\nfinally:\n    value = 2\n")
     with pytest.raises(VM2CompileError, match="Class decorators"):
-        compile_source("@decorator\\nclass Example:\\n    pass\\n")
+        compile_source("@decorator\nclass Example:\n    pass\n")
     with pytest.raises(VM2CompileError, match="zero-argument super"):
-        compile_source("class Example:\\n    def method(self):\\n        return super()\\n")
+        compile_source("class Example:\n    def method(self):\n        return super()\n")
