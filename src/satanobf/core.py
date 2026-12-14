@@ -28,6 +28,7 @@ class ObfuscationOptions:
     encoding_rounds: int = 1
     use_runtime: bool = False
     rename_builtins: bool = False
+    rename_private: bool = False
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ def obfuscate_source(source: str, *, options: Optional[ObfuscationOptions] = Non
             encoding_rounds=selected.encoding_rounds,
             use_runtime=selected.use_runtime,
             rename_builtins=selected.rename_builtins,
+            rename_private=selected.rename_private,
             filename=filename,
         )
     except ValueError as exc:

@@ -41,6 +41,7 @@ def _build_parser() -> argparse.ArgumentParser:
     obf.add_argument("-l", "--level", type=int, choices=range(1, 6), default=3, help="Obfuscation level 1-5 (default: 3).")
     obf.add_argument("--no-rename-locals", action="store_true", help="Disable local variable renaming.")
     obf.add_argument("--rename-builtins", action="store_true", help="Alias unshadowed builtins to names such as v1 and v2.")
+    obf.add_argument("--rename-private", action="store_true", help="Rename private functions, classes, methods and their internal arguments.")
     obf.add_argument("--no-rename-builtins", action="store_true", help="Disable builtin aliases, including at levels 4 and 5.")
     obf.add_argument("--strings", action="store_true", help="Force XOR string encoding on.")
     obf.add_argument("--numbers", action="store_true", help="Force integer encoding on.")
@@ -80,6 +81,7 @@ def _selected_options(args: argparse.Namespace) -> ObfuscationOptions:
         encoding_rounds=rounds,
         use_runtime=args.runtime not in {"none", "vm"},
         rename_builtins=builtins,
+        rename_private=args.rename_private,
     )
 
 
@@ -232,6 +234,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("VM mode: .py byte loader + native _satanobf_vm extension; CPython-version-specific marshal bytecode.")
             print("Runtime: python/native literal decoder, or vm mode with a CPython-VM launcher compiled as .pyd on Windows.")
             print("Built-in aliasing is conservative and skips names shadowed anywhere in the module.")
+            print("Private renaming: --rename-private renames underscore-prefixed definitions and supported internal call sites; public names stay stable.")
             return 0
     except (SatanObfError, OSError, RuntimeError, ValueError, py_compile.PyCompileError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

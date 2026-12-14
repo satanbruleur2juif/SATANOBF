@@ -6,6 +6,8 @@ import hashlib
 import secrets
 from typing import Dict, List, Optional, Set
 
+from .symbols import rename_private_symbols
+
 from .transform import (
     TransformOutput,
     _SafetyInspector,
@@ -231,6 +233,7 @@ def transform_source(
     encoding_rounds: int = 1,
     use_runtime: bool = False,
     rename_builtins: bool = False,
+    rename_private: bool = False,
     filename: str = "<string>",
 ) -> TransformOutput:
     if not 1 <= encoding_rounds <= 3:
@@ -254,6 +257,11 @@ def transform_source(
             planner.visit(tree)
             tree = _LocalRenamer(planner.scopes).visit(tree)
             mapping.update(planner.mapping)
+
+    if rename_private:
+        tree, private_mapping, private_warnings = rename_private_symbols(tree)
+        mapping.update(private_mapping)
+        warnings.extend(private_warnings)
 
     aliases: Dict[str, str] = {}
     if rename_builtins:
