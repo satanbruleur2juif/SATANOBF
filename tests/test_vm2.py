@@ -468,7 +468,7 @@ def test_svm2_loader_embeds_optional_ed25519_runtime_signature(tmp_path: Path):
     digest = "a" * 64
     public_key, signature = sign_runtime_hash(digest, private_key)
     loader = render_vm2_loader(
-        create_vm2_payload("RESULT = 42\n"),
+        create_vm2_payload("RESULT = 42"),
         "_satanobf_vm2.pyd",
         digest,
         runtime_public_key=public_key,
@@ -481,7 +481,7 @@ def test_svm2_loader_embeds_optional_ed25519_runtime_signature(tmp_path: Path):
 def test_svm2_loader_rejects_incomplete_runtime_signature():
     with pytest.raises(ValueError, match="requires both"):
         render_vm2_loader(
-            create_vm2_payload("RESULT = 42\n"),
+            create_vm2_payload("RESULT = 42"),
             "_satanobf_vm2.pyd",
             "a" * 64,
             runtime_public_key=bytes((0,)) * 32,
