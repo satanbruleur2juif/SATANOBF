@@ -48,6 +48,27 @@ def _mark_module_access(module: str, known_modules: Set[str], skipped: Set[str])
             skipped.add(candidate)
 
 
+def _only_direct_calls(tree: ast.Module, name: str) -> bool:
+    parents = {
+        child: parent
+        for parent in ast.walk(tree)
+        for child in ast.iter_child_nodes(parent)
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg) and node.arg == name:
+            return False
+        if not isinstance(node, ast.Name) or node.id != name:
+            continue
+        if not isinstance(node.ctx, ast.Load):
+            return False
+        parent = parents.get(node)
+        if not isinstance(parent, ast.Call) or parent.func is not node:
+            return False
+        if any(keyword.arg is None for keyword in parent.keywords):
+            return False
+    return True
+
+
 class _ImportedKeywordRenamer(ast.NodeTransformer):
     def __init__(self, aliases: Dict[str, Dict[str, str]]) -> None:
         self.aliases = aliases
@@ -121,6 +142,24 @@ def rename_project_private_symbols(
                         continue
                     import_records.append((relative_path, alias, target))
 
+    blocked_arguments: Dict[str, Set[str]] = {}
+    imported_targets: Dict[Tuple[str, str], Set[Tuple[str, str]]] = {}
+    for importer_path, alias, target in import_records:
+        target_file = unique_files.get(target)
+        if target_file is None:
+            continue
+        local_name = alias.asname or alias.name
+        imported_targets.setdefault((importer_path, local_name), set()).add(
+            (target_file, alias.name)
+        )
+        if not _only_direct_calls(trees[importer_path], local_name):
+            blocked_arguments.setdefault(target_file, set()).add(alias.name)
+
+    for (importer_path, local_name), targets in imported_targets.items():
+        if len(targets) > 1:
+            for target_file, function_name in targets:
+                blocked_arguments.setdefault(target_file, set()).add(function_name)
+
     renamers: Dict[str, PrivateSymbolRenamer] = {}
     for relative_path, tree in trees.items():
         module_name = module_for_path[relative_path]
@@ -133,6 +172,7 @@ def rename_project_private_symbols(
             tree,
             rename_methods=False,
             rename_module_symbols=may_rename_module,
+            blocked_function_arguments=blocked_arguments.get(relative_path, set()),
         )
         renamer.plan()
         renamers[relative_path] = renamer

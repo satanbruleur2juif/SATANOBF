@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import ast
 import secrets
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 
 _REFLECTION_CALLS = {
@@ -138,10 +138,12 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
         *,
         rename_methods: bool = True,
         rename_module_symbols: bool = True,
+        blocked_function_arguments: Optional[Set[str]] = None,
     ) -> None:
         self.tree = tree
         self.rename_methods = rename_methods
         self.rename_module_symbols = rename_module_symbols
+        self.blocked_function_arguments = blocked_function_arguments or set()
         self.token = secrets.token_hex(4)
         self.counter = 0
         self.used: Set[str] = set()
@@ -226,7 +228,10 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
 
         for node in self.tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if node.name in self.module_names:
+                if (
+                    node.name in self.module_names
+                    and node.name not in self.blocked_function_arguments
+                ):
                     args_map = self._plan_arguments(node)
                     if args_map:
                         self.function_args[node.name] = args_map
