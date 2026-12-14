@@ -40,7 +40,11 @@ def _mark_module_access(module: str, known_modules: Set[str], skipped: Set[str])
         if parent in known_modules:
             skipped.add(parent)
     for candidate in known_modules:
-        if candidate == module or candidate.startswith(module + "."):
+        if (
+            candidate == module
+            or candidate.startswith(module + ".")
+            or module.endswith("." + candidate)
+        ):
             skipped.add(candidate)
 
 
