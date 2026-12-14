@@ -35,8 +35,8 @@ def test_project_private_renaming_updates_relative_imports_and_keywords(
         options=ObfuscationOptions(rename_locals=False, rename_private=True),
     )
 
-    worker = (output / "worker.py").read_text(encoding="utf-8")
-    main = (output / "main.py").read_text(encoding="utf-8")
+    worker = (output / package / "worker.py").read_text(encoding="utf-8")
+    main = (output / package / "main.py").read_text(encoding="utf-8")
     assert "_calculate" not in worker
     assert "from .worker import " in main
     assert "as _calculate" in main
@@ -71,7 +71,7 @@ def test_project_module_import_keeps_target_private_names_unchanged(
         options=ObfuscationOptions(rename_locals=False, rename_private=True),
     )
 
-    worker = (output / "worker.py").read_text(encoding="utf-8")
+    worker = (output / package / "worker.py").read_text(encoding="utf-8")
     assert "def _calculate(" in worker
     assert any("module or wildcard imports" in warning for warning in results["worker.py"].warnings)
 
@@ -101,6 +101,6 @@ def test_project_reflection_skips_private_symbol_renaming_safely(tmp_path: Path)
         options=ObfuscationOptions(rename_locals=False, rename_private=True),
     )
 
-    worker = (output / "worker.py").read_text(encoding="utf-8")
+    worker = (output / package / "worker.py").read_text(encoding="utf-8")
     assert "def _calculate(" in worker
     assert any("reflection" in warning for warning in results["worker.py"].warnings)

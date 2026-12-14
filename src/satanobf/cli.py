@@ -322,6 +322,12 @@ def _runtime_signature(args: argparse.Namespace, runtime_sha256: str):
     except ValueError as exc:
         raise SatanObfError(str(exc)) from exc
 
+def _project_output_path(input_root: Path, output_root: Path, relative: str) -> Path:
+    path = Path(relative)
+    if (input_root / "__init__.py").is_file():
+        path = Path(input_root.name) / path
+    return output_root / path
+
 
 def _run_obfuscate(args: argparse.Namespace) -> int:
     if not args.input.exists():
@@ -447,7 +453,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             runtime_sha256 = hashlib.sha256(vm_runtime_file.read_bytes()).hexdigest()
             runtime_public_key, runtime_signature = _runtime_signature(args, runtime_sha256)
             for relative, result in sorted(results.items()):
-                destination = output_root / Path(relative)
+                destination = _project_output_path(args.input, output_root, relative)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 runtime_relative = os.path.relpath(
                     vm_runtime_file, destination.parent
@@ -485,7 +491,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             runtime_sha256 = hashlib.sha256(vm2_runtime_file.read_bytes()).hexdigest()
             runtime_public_key, runtime_signature = _runtime_signature(args, runtime_sha256)
             for relative, result in sorted(results.items()):
-                destination = output_root / Path(relative)
+                destination = _project_output_path(args.input, output_root, relative)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 runtime_relative = os.path.relpath(
                     vm2_runtime_file, destination.parent
@@ -504,7 +510,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             print(f"Created {len(results)} SVM2 Python file(s) using one native runtime in: {output_root}")
         else:
             results = obfuscate_project(args.input, output_root, options=selected)
-            generated_paths.update({relative: output_root / Path(relative) for relative in results})
+            generated_paths.update({relative: _project_output_path(args.input, output_root, relative) for relative in results})
             print(f"Created {len(results)} Python file(s) in: {output_root}")
             if args.pyc:
                 for relative in sorted(results):

@@ -146,11 +146,20 @@ def obfuscate_project(input_path: PathLike, output_dir: PathLike, *,
     if not files:
         raise InputPathError(f"No Python files found in: {root}")
 
-    selected = options or ObfuscationOptions()
-    sources = {
-        source.relative_to(root).as_posix(): _read(source)
+    package_root = (root / "__init__.py").is_file()
+    symbol_paths = {
+        source.relative_to(root).as_posix(): (
+            (Path(root.name) / source.relative_to(root)).as_posix()
+            if package_root else source.relative_to(root).as_posix()
+        )
         for source in files
     }
+    sources = {
+        symbol_paths[source.relative_to(root).as_posix()]: _read(source)
+        for source in files
+    }
+
+    selected = options or ObfuscationOptions()
     project_mappings: Dict[str, Dict[str, Dict[str, str]]] = {}
     project_warnings: Dict[str, Tuple[str, ...]] = {}
     file_options = selected
@@ -162,16 +171,18 @@ def obfuscate_project(input_path: PathLike, output_dir: PathLike, *,
     for source in files:
         relative = source.relative_to(root)
         relative_name = relative.as_posix()
+        symbol_name = symbol_paths[relative_name]
         transformed = obfuscate_source(
-            sources[relative_name],
+            sources[symbol_name],
             options=file_options,
             filename=str(source),
         )
-        mapping = dict(project_mappings.get(relative_name, {}))
+        mapping = dict(project_mappings.get(symbol_name, {}))
         mapping.update(transformed.mapping)
-        warnings = tuple(project_warnings.get(relative_name, ())) + transformed.warnings
+        warnings = tuple(project_warnings.get(symbol_name, ())) + transformed.warnings
         result = ObfuscationResult(transformed.code, mapping, warnings)
-        destination = out / relative
+        destination_relative = Path(symbol_name) if package_root else relative
+        destination = out / destination_relative
         try:
             _atomic_write(destination, result.code, source.stat().st_mode & 0o777)
         except OSError as exc:
@@ -212,7 +223,10 @@ def copy_project_data(input_path: PathLike, output_dir: PathLike) -> int:
                 continue
             if name.lower() in secret_names or name.lower().startswith(".env.") or src.suffix.lower() in secret_suffixes:
                 continue
-            target = out / src.relative_to(root)
+            relative = src.relative_to(root)
+            if (root / "__init__.py").is_file():
+                relative = Path(root.name) / relative
+            target = out / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, target)
             copied += 1
