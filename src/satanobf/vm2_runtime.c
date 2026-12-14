@@ -334,16 +334,7 @@ static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *local
     }
     Py_ssize_t pc = 0;
     PyObject *final_result = NULL;
-    VM2ExceptionHandler *exception_handlers = PyMem_Calloc(
-        SOBF2_MAX_EXCEPTION_DEPTH, sizeof(VM2ExceptionHandler)
-    );
-    if (exception_handlers == NULL) {
-        PyErr_NoMemory();
-        Py_DECREF(stack);
-        Py_LeaveRecursiveCall();
-        PyThread_tss_set(&VM2RecursionDepth, (void *)previous_depth);
-        return -1;
-    }
+    VM2ExceptionHandler *exception_handlers = NULL;
     Py_ssize_t exception_handler_count = 0;
     PyObject *active_exception_type = NULL;
     PyObject *active_exception = NULL;
@@ -826,6 +817,15 @@ run_loop:
             if (exception_handler_count >= SOBF2_MAX_EXCEPTION_DEPTH) {
                 PyErr_SetString(PyExc_RecursionError, "SVM2 exception nesting limit exceeded");
                 goto error;
+            }
+            if (exception_handlers == NULL) {
+                exception_handlers = PyMem_Calloc(
+                    SOBF2_MAX_EXCEPTION_DEPTH, sizeof(VM2ExceptionHandler)
+                );
+                if (exception_handlers == NULL) {
+                    PyErr_NoMemory();
+                    goto error;
+                }
             }
             exception_handlers[exception_handler_count].target = (Py_ssize_t)target;
             exception_handlers[exception_handler_count].stack_depth = PyList_GET_SIZE(stack);
