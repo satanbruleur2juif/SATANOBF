@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.4.0] - 2026-12-14
+
+### Added
+- Added opt-in `--rename-private` transformation for underscore-prefixed module functions/classes and private class methods.
+- Private function and method arguments are renamed together with supported direct/internal keyword call sites.
+- Added a conservative reflection check: dynamic name lookup, `__all__`, or reflective attributes disable private-symbol renaming for that file instead of risking broken behavior.
+- Public top-level function/class names remain unchanged to reduce accidental API breakage.
+- Kept the standard output as a regular `.py` file and preserved the existing Python/native/VM runtime choices.
+
+### Compatibility notes
+- Private symbol renaming is opt-in and intended for internal/private APIs. Do not rely on underscore-prefixed names from other modules after obfuscation.
+- Private method calls through `self`, `cls`, and the defining class are supported; indirect aliases and dynamic attribute access are not.
+- Obfuscation remains reversible with sufficient effort; this release does not add cryptographic secrecy, Themida integration, signed licensing, expiry enforcement, or machine-locking.
+
 ## [1.3.1] - 2026-12-14
 
 ### Security and runtime hardening
