@@ -2,6 +2,8 @@
 
 ## [1.5.0] - 2026-12-14
 
+- Fixed Windows Cython temporary build paths and updated the CLI version regression assertion.
+
 ### Added
 - Added offline Ed25519 license generation, signature verification, machine binding, optional expiry, customer labels, and feature entitlements.
 - Added an embedded runtime license guard that contains only the publisher public key; the private signing key remains with the publisher.

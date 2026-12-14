@@ -38,7 +38,7 @@ def build_cython_module(
         raise RuntimeError("This Python installation does not expose an extension suffix.")
 
     if os.name == "nt":
-        optimization_flags = (["/Od"], ["/O1"], ["/O2"], ["/O2"])[optimization]
+        optimization_flags = ([], ["/O1"], ["/O2"], ["/O2"])[optimization]
     else:
         optimization_flags = (["-O0"], ["-O1"], ["-O2"], ["-O3"])[optimization]
 
@@ -59,7 +59,6 @@ def build_cython_module(
                 "embedsignature": False,
                 "emit_code_comments": False,
             },
-            build_dir=str(temp / "cython-generated"),
             quiet=True,
             force=True,
         )
@@ -70,6 +69,7 @@ def build_cython_module(
         command = distribution.get_command_obj("build_ext")
         command.build_lib = str(destination)
         command.build_temp = str(temp / "build")
+        command.debug = optimization == 0
         command.force = True
         distribution.run_command("build_ext")
 
