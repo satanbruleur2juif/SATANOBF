@@ -89,3 +89,18 @@ arguments, including relative imports. A module accessed through `import module`
 or a wildcard import is kept unchanged because attribute and exported-name usage
 cannot be resolved safely. Reflection-heavy projects are skipped with a warning.
 Private class methods remain unchanged in project mode.
+
+
+## Build diagnostics
+
+`satanobf check INPUT --runtime vm2` validates source files against the
+supported SVM2 compiler subset before a build. It reports incompatible files
+without writing output.
+
+The optional `--verify` flag compiles generated Python loaders and checks that
+required native artifacts exist and are non-empty. It does not execute
+generated code.
+
+The optional `--report` flag writes a JSON summary containing effective
+transformation options, file sizes, renaming counts, warnings, runtime
+artifact paths and verification status.

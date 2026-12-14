@@ -191,6 +191,27 @@ satanobf obfuscate .\main.py --level 5 --compile-cython --themida-exe "C:\Tools\
 
 SATANOBF invokes Themida's documented /protect flow with explicit input and output files, then checks that the produced file is a PE image before replacing the unprotected extension. You must own and install Themida and provide a project configured for the generated extension. Review its output and test the protected build on the target machine.
 
+
+## Build verification and reports
+
+Run a compatibility check before choosing SVM2:
+
+~~~powershell
+satanobf check .\main.py --runtime vm2
+~~~
+
+After an obfuscation build, `--verify` syntax-checks generated Python loaders
+and confirms required native runtime files exist. It does not execute the
+protected program.
+
+~~~powershell
+satanobf obfuscate .\main.py --level 5 --rename-private --runtime vm --verify --report .\dist\report.json -o .\dist
+~~~
+
+`--report [path]` writes a JSON build summary containing enabled options,
+per-file sizes, renaming counts, warnings, runtime artifacts and verification
+status. Reports may contain local paths; keep them private when necessary.
+
 ## Important limits
 
 Offline signatures stop a customer from editing a license document without the signing key, but the client verifier can still be patched and a local clock can be changed. Machine IDs are hashed locally, not guaranteed to be permanent hardware identities. Keep the private signing key separate from releases and source control. Native .pyd files can be reverse-engineered, and Cython compilation is not a substitute for keeping sensitive server logic off the client.

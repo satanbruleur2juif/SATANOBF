@@ -5,6 +5,8 @@
 ### Added
 - Added a project-wide AST pass for statically imported private functions and classes, including relative imports and matching keyword arguments.
 - Kept private names unchanged when modules are imported as modules or through wildcard imports; reflection-heavy projects receive a warning rather than unsafe rewrites.
+- Added `--verify` to syntax-check generated Python loaders and confirm native runtime artifacts exist without executing protected code.
+- Added `--report` to write a JSON build summary with effective options, per-file sizes, rename counts, warnings and verification status.
 
 ## [2.0.5] - 2026-12-14
 
