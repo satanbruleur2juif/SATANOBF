@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Added
+- Added byte and floating-point constant transformations plus optional conditional control-flow inversion.
+- Expanded SVM2 with simple classes, methods, inheritance, and `try/except/else` handling; `finally` remains unsupported.
+- Added optional Ed25519 signing of the native VM runtime digest, verified by the generated loader.
 - Added a project-wide AST pass for statically imported private functions and classes, including relative imports and matching keyword arguments.
 - Kept private names unchanged when modules are imported as modules or through wildcard imports; reflection-heavy projects receive a warning rather than unsafe rewrites.
 - Added `--verify` to syntax-check generated Python loaders and confirm native runtime artifacts exist without executing protected code.
