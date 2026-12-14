@@ -48,7 +48,7 @@ def _mark_module_access(module: str, known_modules: Set[str], skipped: Set[str])
             skipped.add(candidate)
 
 
-def _only_direct_calls(tree: ast.Module, name: str) -> bool:
+def _only_direct_calls(tree: ast.Module, name: str, imported_alias: ast.alias) -> bool:
     parents = {
         child: parent
         for parent in ast.walk(tree)
@@ -56,6 +56,29 @@ def _only_direct_calls(tree: ast.Module, name: str) -> bool:
     }
     for node in ast.walk(tree):
         if isinstance(node, ast.arg) and node.arg == name:
+            return False
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name == name:
+                return False
+        if isinstance(node, ast.ExceptHandler) and node.name == name:
+            return False
+        if isinstance(node, ast.alias):
+            if node is imported_alias:
+                continue
+            parent = parents.get(node)
+            if isinstance(parent, ast.Import):
+                bound_name = node.asname or node.name.split(".", 1)[0]
+            elif isinstance(parent, ast.ImportFrom):
+                if node.name == "*":
+                    return False
+                bound_name = node.asname or node.name
+            else:
+                continue
+            if bound_name == name:
+                return False
+        if type(node).__name__ in {"MatchAs", "MatchStar"} and getattr(node, "name", None) == name:
+            return False
+        if type(node).__name__ == "MatchMapping" and getattr(node, "rest", None) == name:
             return False
         if not isinstance(node, ast.Name) or node.id != name:
             continue
@@ -152,7 +175,7 @@ def rename_project_private_symbols(
         imported_targets.setdefault((importer_path, local_name), set()).add(
             (target_file, alias.name)
         )
-        if not _only_direct_calls(trees[importer_path], local_name):
+        if not _only_direct_calls(trees[importer_path], local_name, alias):
             blocked_arguments.setdefault(target_file, set()).add(alias.name)
 
     for (importer_path, local_name), targets in imported_targets.items():

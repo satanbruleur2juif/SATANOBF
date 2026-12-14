@@ -171,3 +171,34 @@ def test_project_imported_function_updates_aliased_direct_keyword_calls(
     monkeypatch.syspath_prepend(str(output))
     namespace = runpy.run_module(f"{package}.main", run_name="__main__")
     assert namespace["RESULT"] == 42
+
+
+
+def test_project_does_not_rewrite_keyword_arguments_for_shadowed_imports(
+    tmp_path: Path, monkeypatch
+):
+    package = "_satanobf_shadowed_import"
+    project = _make_package(tmp_path, package)
+    (project / "worker.py").write_text(
+        "def _calculate(left, right):\n"
+        "    return left + right\n",
+        encoding="utf-8",
+    )
+    (project / "main.py").write_text(
+        "from .worker import _calculate\n"
+        "def _calculate(left, right):\n"
+        "    return left * right\n"
+        "RESULT = _calculate(left=6, right=7)\n",
+        encoding="utf-8",
+    )
+
+    output = tmp_path / "dist"
+    obfuscate_project(
+        project,
+        output,
+        options=ObfuscationOptions(rename_locals=False, rename_private=True),
+    )
+
+    monkeypatch.syspath_prepend(str(output))
+    namespace = runpy.run_module(f"{package}.main", run_name="__main__")
+    assert namespace["RESULT"] == 42
