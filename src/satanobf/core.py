@@ -217,14 +217,10 @@ class _ProjectPrivateImportRewriter(ast.NodeTransformer):
                 for alias in node.names:
                     replacement = names.get(alias.name)
                     if replacement:
+                        original = alias.name
                         alias.name = replacement
                         if alias.asname is None:
-                            alias.asname = alias.name if alias.name == replacement else alias.asname
-                        if alias.asname is None:
-                            alias.asname = next(
-                                (name for name, value in names.items() if value == replacement),
-                                None,
-                            )
+                            alias.asname = original
                         self.changed = True
                     elif alias.name != "*":
                         candidate = f"{module}.{alias.name}"
