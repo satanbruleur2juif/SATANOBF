@@ -26,3 +26,8 @@ htmlcov/
 !.env.example
 .private-map.json
 private-map.json
+
+# Local SATANOBF signing material and customer licenses
+satanobf-ed25519-private.pem
+SATANOBF.license
+*.satanobf.license

@@ -7,6 +7,7 @@ import secrets
 from typing import Dict, List, Optional, Set
 
 from .symbols import rename_private_symbols
+from .licensing import render_license_guard
 
 from .transform import (
     TransformOutput,
@@ -234,6 +235,9 @@ def transform_source(
     use_runtime: bool = False,
     rename_builtins: bool = False,
     rename_private: bool = False,
+    license_public_key: Optional[bytes] = None,
+    license_file_name: str = "SATANOBF.license",
+    license_product: str = "SATANOBF protected script",
     filename: str = "<string>",
 ) -> TransformOutput:
     if not 1 <= encoding_rounds <= 3:
@@ -276,6 +280,12 @@ def transform_source(
     runtime_alias = _unique_identifier(tree, "_sbrt") if use_runtime and (encode_numbers or (encode_strings and not future_annotations)) else None
     helpers: List[str] = []
     runtime_used = False
+    if license_public_key is not None:
+        helpers.append(render_license_guard(
+            license_public_key,
+            license_filename=license_file_name,
+            product=license_product,
+        ))
 
     if encode_strings:
         if future_annotations:

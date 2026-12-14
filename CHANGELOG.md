@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.5.0] - 2026-12-14
+
+### Added
+- Added offline Ed25519 license generation, signature verification, machine binding, optional expiry, customer labels, and feature entitlements.
+- Added an embedded runtime license guard that contains only the publisher public key; the private signing key remains with the publisher.
+- Added a machine identifier command based on the operating system machine ID where available, hashed before display or storage.
+- Added optional Cython compilation of a complete transformed single-file module into a platform- and CPython-ABI-specific native extension with a normal .py loader.
+- Added compiler optimization levels 0-3 for the Cython build path.
+- Added optional Windows Themida command-line integration for the compiled .pyd, using an existing user-created Themida project.
+- Added licensing and Cython integration regression tests.
+
+### Security and compatibility notes
+- Offline license checks are patchable by a determined owner of the client machine, and expiration depends on the local system clock. They are licensing controls, not unbreakable DRM.
+- Machine binding depends on OS-provided identifiers and may change after system reinstalls or hardware/environment changes.
+- Cython compiles the complete selected module; this is not selective conversion of individual Python functions into hand-written C, and the extension remains tied to its Python ABI and platform.
+- Themida is an optional third-party product. SATANOBF does not bundle it, provide a license, or claim its protection settings are universally compatible.
+- Native compilation and signed-license runtime checks are optional. The ordinary Python output path remains available.
+
 ## [1.4.0] - 2026-12-14
 
 ### Added

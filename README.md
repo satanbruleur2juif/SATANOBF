@@ -1,4 +1,4 @@
-# SATANOBF 1.4.0
+# SATANOBF 1.5.0
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
 
@@ -99,3 +99,60 @@ Obfuscation raises the effort required for casual inspection; it is not encrypti
 ## License
 
 MIT. See LICENSE.
+
+
+## Offline signed licenses
+
+Install the optional license dependency:
+
+~~~powershell
+python -m pip install "satanobf[license]"
+~~~
+
+Generate a publisher key pair. Keep the private key offline and never commit or distribute it:
+
+~~~powershell
+$env:SATANOBF_KEY_PASSWORD = "use-a-long-local-password"
+satanobf license keygen --password-env SATANOBF_KEY_PASSWORD
+~~~
+
+On the customer's computer, ask them to run satanobf license machine-id and send you the displayed hashed identifier. Issue an expiring machine-bound license:
+
+~~~powershell
+satanobf license issue --private-key .\satanobf-ed25519-private.pem --password-env SATANOBF_KEY_PASSWORD --product "MyProduct" --machine-id CUSTOMER_MACHINE_ID --expires 2027-12-31 --subject "Customer" --feature pro -o .\SATANOBF.license
+~~~
+
+Protect your script with the matching public key:
+
+~~~powershell
+satanobf obfuscate .\main.py --level 5 --rename-private --license-public-key .\satanobf-ed25519-public.pem --license-product "MyProduct" --license-file-name SATANOBF.license -o .\dist
+~~~
+
+Place the signed SATANOBF.license beside the generated .py loader. The protected program requires cryptography at runtime. You can verify a license on the current machine with satanobf license verify --public-key .\satanobf-ed25519-public.pem --license-file .\SATANOBF.license.
+
+Licenses may be floating (omit --machine-id) and may have no expiry (omit --expires). The feature list is signed metadata for your application to inspect; SATANOBF does not automatically implement feature gating in your program.
+
+## Cython native module compilation
+
+Install the optional native compiler dependency and use a C/C++ toolchain:
+
+~~~powershell
+python -m pip install "satanobf[native]"
+satanobf obfuscate .\main.py --level 5 --rename-private --compile-cython --cython-optimize 3 -o .\dist
+~~~
+
+This compiles the complete transformed file to a native extension and leaves a .py loader beside it. The extension is specific to the Python version, operating system, and CPU architecture used to build it. It is not a custom interpreter and does not make code unrecoverable. The default Cython optimization level is 3; on MSVC the highest supported level maps to /O2.
+
+## Optional Themida integration (Windows)
+
+Create and configure your own Themida project for the generated .pyd, then run:
+
+~~~powershell
+satanobf obfuscate .\main.py --level 5 --compile-cython --themida-exe "C:\Tools\Themida\Themida.exe" --themida-project .\project.tmd -o .\dist
+~~~
+
+SATANOBF invokes Themida's documented /protect flow with explicit input and output files, then checks that the produced file is a PE image before replacing the unprotected extension. You must own and install Themida and provide a project configured for the generated extension. Review its output and test the protected build on the target machine.
+
+## Important limits
+
+Offline signatures stop a customer from editing a license document without the signing key, but the client verifier can still be patched and a local clock can be changed. Machine IDs are hashed locally, not guaranteed to be permanent hardware identities. Keep the private signing key separate from releases and source control. Native .pyd files can be reverse-engineered, and Cython compilation is not a substitute for keeping sensitive server logic off the client.

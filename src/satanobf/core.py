@@ -29,6 +29,9 @@ class ObfuscationOptions:
     use_runtime: bool = False
     rename_builtins: bool = False
     rename_private: bool = False
+    license_public_key: Optional[bytes] = None
+    license_file_name: str = "SATANOBF.license"
+    license_product: str = "SATANOBF protected script"
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,9 @@ def obfuscate_source(source: str, *, options: Optional[ObfuscationOptions] = Non
             use_runtime=selected.use_runtime,
             rename_builtins=selected.rename_builtins,
             rename_private=selected.rename_private,
+            license_public_key=selected.license_public_key,
+            license_file_name=selected.license_file_name,
+            license_product=selected.license_product,
             filename=filename,
         )
     except ValueError as exc:

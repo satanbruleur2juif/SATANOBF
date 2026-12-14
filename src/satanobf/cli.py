@@ -16,6 +16,8 @@ from .core import ObfuscationOptions, obfuscate_file, obfuscate_project, obfusca
 from .exceptions import SatanObfError
 from .native import build_native_runtime, build_vm_runtime
 from .vm import create_vm_payload, render_vm_loader
+from .cython_backend import build_cython_module, protect_with_themida, render_cython_loader
+from .licensing import generate_keypair, get_machine_id, issue_license, load_public_key, verify_license
 
 LEVELS = {
     1: (False, False, 1, False),
@@ -56,6 +58,13 @@ def _build_parser() -> argparse.ArgumentParser:
     obf.add_argument("--pyc", action="store_true", help="Also compile output to ordinary Python bytecode (.pyc).")
     obf.add_argument("--map-file", type=Path, help="Write the private reverse-name mapping JSON.")
     obf.add_argument("--copy-data", action="store_true", help="Copy non-Python data files (opt-in).")
+    obf.add_argument("--license-public-key", type=Path, help="Embed an Ed25519 public key and require a signed license at runtime.")
+    obf.add_argument("--license-file-name", default="SATANOBF.license", help="License filename expected beside the protected script.")
+    obf.add_argument("--license-product", default="SATANOBF protected script", help="Product identifier required in the signed license.")
+    obf.add_argument("--compile-cython", action="store_true", help="Compile this single transformed module into a Cython native extension.")
+    obf.add_argument("--cython-optimize", type=int, choices=range(4), default=3, help="C compiler optimization level 0-3 for --compile-cython.")
+    obf.add_argument("--themida-exe", type=Path, help="Optional Windows Themida.exe path (requires --compile-cython and --themida-project).")
+    obf.add_argument("--themida-project", type=Path, help="Themida project file (.tmd/.tm) configured for the generated .pyd.")
 
     runtime = subs.add_parser("build-runtime", help="Compile the native runtime extension for this Python/platform.")
     runtime.add_argument("-o", "--output", type=Path, default=Path("dist"), help="Output directory (default: dist).")
@@ -64,6 +73,31 @@ def _build_parser() -> argparse.ArgumentParser:
 
     check = subs.add_parser("check", help="Syntax-check Python files without modifying them.")
     check.add_argument("input", type=Path)
+    lic = subs.add_parser("license", help="Create and verify offline Ed25519 licenses.")
+    lic_sub = lic.add_subparsers(dest="license_command", required=True)
+    lic_sub.add_parser("machine-id", help="Print this machine's hashed activation identifier.")
+
+    keygen = lic_sub.add_parser("keygen", help="Generate an Ed25519 signing key pair.")
+    keygen.add_argument("--private-key", type=Path, default=Path("satanobf-ed25519-private.pem"))
+    keygen.add_argument("--public-key", type=Path, default=Path("satanobf-ed25519-public.pem"))
+    keygen.add_argument("--password-env", help="Environment variable containing a private-key encryption password.")
+    keygen.add_argument("--force", action="store_true", help="Replace existing key files.")
+
+    issue = lic_sub.add_parser("issue", help="Issue a signed customer license.")
+    issue.add_argument("--private-key", type=Path, required=True)
+    issue.add_argument("--output", "-o", type=Path, default=Path("SATANOBF.license"))
+    issue.add_argument("--product", required=True)
+    issue.add_argument("--machine-id", help="Bind the license to a value from license machine-id; omit for floating licenses.")
+    issue.add_argument("--expires", help="Expiry as YYYY-MM-DD or an ISO-8601 timestamp; omit for no expiry.")
+    issue.add_argument("--subject", help="Customer or licensee label.")
+    issue.add_argument("--feature", action="append", default=[], help="Feature entitlement (repeatable).")
+    issue.add_argument("--password-env", help="Environment variable containing a private-key encryption password.")
+
+    verify = lic_sub.add_parser("verify", help="Verify a license on this machine.")
+    verify.add_argument("--public-key", type=Path, required=True)
+    verify.add_argument("--license-file", type=Path, default=Path("SATANOBF.license"))
+    verify.add_argument("--product", help="Require a specific product identifier.")
+
     subs.add_parser("info", help="Show version and available transformations.")
     return parser
 
@@ -82,6 +116,9 @@ def _selected_options(args: argparse.Namespace) -> ObfuscationOptions:
         use_runtime=args.runtime not in {"none", "vm"},
         rename_builtins=builtins,
         rename_private=args.rename_private,
+        license_public_key=load_public_key(args.license_public_key) if args.license_public_key else None,
+        license_file_name=args.license_file_name,
+        license_product=args.license_product,
     )
 
 
@@ -137,6 +174,14 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
         raise SatanObfError(f"Input does not exist: {args.input}")
     selected = _selected_options(args)
     vm_runtime_file: Optional[Path] = None
+    if bool(args.themida_exe) != bool(args.themida_project):
+        raise SatanObfError("--themida-exe and --themida-project must be supplied together.")
+    if (args.themida_exe or args.themida_project) and not args.compile_cython:
+        raise SatanObfError("Themida integration requires --compile-cython so SATANOBF has a native .pyd to protect.")
+    if args.compile_cython and args.runtime == "vm":
+        raise SatanObfError("--compile-cython and --runtime vm are separate native backends; choose one.")
+    if args.input.is_dir() and args.compile_cython:
+        raise SatanObfError("--compile-cython currently compiles one .py module per invocation.")
     if args.input.is_file():
         if args.output.exists() and args.output.is_dir():
             destination = args.output / args.input.name
@@ -164,6 +209,24 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                 encoding="utf-8",
             )
             print(f"Created VM bootstrap: {destination}")
+        elif args.compile_cython:
+            with tokenize.open(str(args.input)) as stream:
+                source_text = stream.read()
+            result = obfuscate_source(source_text, options=selected, filename=str(args.input))
+            module_name, binary_file = build_cython_module(
+                result.code, output_root, optimization=args.cython_optimize
+            )
+            if args.themida_exe and args.themida_project:
+                binary_file = protect_with_themida(
+                    binary_file, args.themida_exe, args.themida_project
+                )
+                print(f"Themida-protected native module: {binary_file}")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(
+                render_cython_loader(module_name, binary_file), encoding="utf-8"
+            )
+            print(f"Created Cython loader: {destination}")
+            print(f"Compiled native module: {binary_file}")
         else:
             result = obfuscate_file(args.input, destination, options=selected)
             print(f"Created: {destination}")
@@ -226,6 +289,43 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 vm_path = build_vm_runtime(args.output)
                 print(f"Built native CPython-VM launcher: {vm_path}")
             return 0
+        if args.command == "license":
+            password_name = getattr(args, "password_env", None)
+            password = None
+            if password_name:
+                password = os.environ.get(password_name)
+                if password is None:
+                    raise SatanObfError(f"Password environment variable is not set: {password_name}")
+            if args.license_command == "machine-id":
+                print(get_machine_id())
+                return 0
+            if args.license_command == "keygen":
+                private_path, public_path = generate_keypair(
+                    args.private_key, args.public_key, password=password, force=args.force
+                )
+                print(f"Private signing key: {private_path}")
+                print(f"Public verification key: {public_path}")
+                if password is None:
+                    print("WARNING: private key is unencrypted; store it offline and never commit or distribute it.")
+                return 0
+            if args.license_command == "issue":
+                license_path = issue_license(
+                    args.private_key, args.output, product=args.product,
+                    machine_id=args.machine_id, expires=args.expires, subject=args.subject,
+                    features=args.feature, password=password,
+                )
+                print(f"Signed license created: {license_path}")
+                print("Deliver this license file separately to the customer.")
+                return 0
+            if args.license_command == "verify":
+                payload = verify_license(
+                    args.license_file, args.public_key, product=args.product
+                )
+                print(f"License valid: {payload['license_id']}")
+                print(f"Product: {payload['product']}")
+                print(f"Expires: {payload['expires_at'] or 'never'}")
+                print(f"Machine-bound: {'yes' if payload['machine_id'] else 'no'}")
+                return 0
         if args.command == "check":
             return _check(args.input)
         if args.command == "info":
@@ -235,6 +335,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("Runtime: python/native literal decoder, or vm mode with a CPython-VM launcher compiled as .pyd on Windows.")
             print("Built-in aliasing is conservative and skips names shadowed anywhere in the module.")
             print("Private renaming: --rename-private renames underscore-prefixed definitions and supported internal call sites; public names stay stable.")
+            print("Cython mode: --compile-cython builds a native extension for one transformed .py module.")
+            print("Licensing: satanobf license keygen|issue|verify|machine-id uses offline Ed25519 signatures.")
+            print("Themida: optional external post-protection for a compiled Windows .pyd.")
             return 0
     except (SatanObfError, OSError, RuntimeError, ValueError, py_compile.PyCompileError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
