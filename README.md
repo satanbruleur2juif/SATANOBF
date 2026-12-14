@@ -1,4 +1,4 @@
-# SATANOBF 2.0.0
+# SATANOBF 2.0.5
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
 
@@ -82,7 +82,7 @@ satanobf build-runtime --kind vm2 -o .\runtime
 
 SVM2 currently supports module code, required positional/keyword function parameters without closures, assignments and unpacking, arithmetic and basic comparisons, boolean expressions, if/while/for (including loop-else), positional and keyword calls, common collections, attributes, indexing and slices, f-strings, and absolute imports. Unsupported syntax is rejected during compilation with a source location rather than silently emitted.
 
-The first release does not support classes, exception handling, context managers, async code, generators, lambdas, comprehensions, decorators, closures, relative or wildcard imports, chained comparisons, default or variadic function parameters, assert/raise, global/nonlocal, annotations, starred call arguments, dictionary unpacking, or augmented assignment to attributes/subscripts. SVM2 requires zlib packing and does not currently embed the offline license guard; it rejects --pack none and --license-public-key. Keep the legacy --runtime vm mode for broader compatibility with ordinary Python syntax.
+The first release does not support classes, exception handling, context managers, async code, generators, lambdas, comprehensions, decorators, closures, relative or wildcard imports, chained comparisons, default or variadic function parameters, assert/raise, global/nonlocal, annotations, starred call arguments, dictionary unpacking, or augmented assignment to attributes/subscripts, and future imports. SVM2 requires zlib packing and does not currently embed the offline license guard; it rejects --pack none and --license-public-key. Keep the legacy --runtime vm mode for broader compatibility with ordinary Python syntax.
 
 The SVM2 payload is compressed and encrypted with AES-256-GCM. The generated loader uses a custom Base512 representation and verifies the native runtime against an inline SHA-256 digest. The AES key must still be present in the client-side loader; an analyst controlling the machine can recover it. Base512 is an encoding, not encryption, and the native extension remains specific to the target CPython ABI and platform. SVM2 is a custom bytecode interpreter, not a standalone Python implementation and not a guarantee that code cannot be recovered.
 

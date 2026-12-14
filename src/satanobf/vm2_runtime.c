@@ -693,7 +693,23 @@ static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *local
             if (stack_push(stack, result) < 0) goto error;
         } else if (opcode == 26) {
             const char *name = as_utf8(argument, "delete name");
-            if (name == NULL || PyDict_DelItemString(locals, name) < 0) goto error;
+            if (name == NULL) goto error;
+            if (PyDict_DelItemString(locals, name) < 0) {
+                if (!PyErr_ExceptionMatches(PyExc_KeyError)) goto error;
+                PyErr_Clear();
+                int is_local = PySequence_Contains(local_names, argument);
+                if (is_local < 0) goto error;
+                if (is_local) {
+                    PyErr_Format(
+                        PyExc_UnboundLocalError,
+                        "cannot access local variable '%U' where it is not associated with a value",
+                        argument
+                    );
+                } else {
+                    PyErr_Format(PyExc_NameError, "name '%U' is not defined", argument);
+                }
+                goto error;
+            }
         } else if (opcode == 27) {
             long count = PyLong_AsLong(argument);
             if ((count == -1 && PyErr_Occurred()) || (count != 2 && count != 3)) {

@@ -234,7 +234,7 @@ class PrivateSymbolRenamer(ast.NodeTransformer):
     def _resolve(self, name: str) -> str:
         for local_names, global_names, mapping in reversed(self.scope_stack):
             if name in global_names:
-                continue
+                return self.module_names.get(name, name)
             if name in local_names:
                 return mapping.get(name, name)
         return self.module_names.get(name, name)

@@ -387,8 +387,13 @@ class _Compiler:
             for child in node.orelse:
                 self.statement(child)
             after_else = len(self.code)
-            for jump in loop.breaks:
-                self.patch(jump, after_else)
+            if loop.breaks:
+                skip_cleanup = self.emit("JUMP", 0)
+                cleanup = len(self.code)
+                self.emit("POP")
+                self.patch(skip_cleanup, len(self.code))
+                for jump in loop.breaks:
+                    self.patch(jump, cleanup)
         elif isinstance(node, ast.Break):
             if not self.loops:
                 self.fail(node, "break used outside a loop")
@@ -412,6 +417,8 @@ class _Compiler:
                 bind_name = alias.asname or alias.name.split(".", 1)[0]
                 self.emit("IMPORT", [alias.name, bind_name, not bool(alias.asname)])
         elif isinstance(node, ast.ImportFrom):
+            if node.module == "__future__":
+                self.fail(node, "Future imports are not supported by SVM2 yet")
             if node.level or not node.module:
                 self.fail(node, "Relative imports are not supported by SVM2 yet")
             for alias in node.names:
@@ -464,6 +471,7 @@ def compile_source(source: str) -> dict[str, Any]:
     if len(source.encode("utf-8")) > MAX_SOURCE_SIZE:
         raise VM2CompileError("Source exceeds the SVM2 input size limit")
     try:
+        compile(source, "<satanobf>", "exec", dont_inherit=True)
         tree = ast.parse(source)
     except SyntaxError as exc:
         raise VM2CompileError(f"Unable to parse source: {exc}") from exc
