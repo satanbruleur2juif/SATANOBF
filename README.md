@@ -1,4 +1,4 @@
-# SATANOBF 1.3.1
+# SATANOBF 1.4.0
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
 
@@ -59,6 +59,16 @@ The binary format is experimental and tied to CPython's `marshal` format. The ex
 | 5 | Level 3 + three seed-derivation rounds + safe built-in aliases |
 
 Levels 4 and 5 can rewrite unshadowed built-in references to generated aliases (for example, `print` may become `v1`). Alias names are chosen to avoid collisions. If a built-in is shadowed in the module, SATANOBF conservatively leaves it unchanged.
+
+## Private API renaming
+
+For internal code that is not imported by outside modules, enable the optional private-symbol pass:
+
+~~~powershell
+satanobf obfuscate .\main.py --level 5 --rename-private -o .\dist
+~~~
+
+It renames underscore-prefixed top-level functions/classes, supported underscore-prefixed class methods, and their arguments. Internal direct calls and supported `self`/`cls`/class attribute calls are rewritten too. Public top-level names are deliberately kept stable. When the file uses dynamic lookup or reflection (such as `getattr`, `globals`, `locals`, `__all__`, or reflective attributes), this pass is skipped with a warning instead of guessing. Treat underscore-prefixed APIs as private and do not import them from other modules after obfuscation.
 
 ## Other options
 
