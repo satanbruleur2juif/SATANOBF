@@ -78,6 +78,7 @@ def _build_parser() -> argparse.ArgumentParser:
                                     help="Sign the native VM runtime digest with an Ed25519 private key.")
         command_parser.add_argument("--runtime-signing-password-env",
                                     help="Environment variable holding the private-key password.")
+        command_parser.add_argument("--encryption-password-env", help="Derive the VM/VM2 AES-256-GCM key from this environment variable using Argon2id; set it again when running the loader.")
         command_parser.add_argument("--license-file-name", default="SATANOBF.license", help="License filename expected beside the protected script.")
         command_parser.add_argument("--license-product", default="SATANOBF protected script", help="Product identifier required in the signed license.")
         command_parser.add_argument("--compile-cython", action="store_true", help="Compile this single transformed module into a Cython native extension.")
@@ -342,7 +343,7 @@ def _run_rust(args: argparse.Namespace) -> int:
     incompatible = (
         args.runtime != "python" or args.xor or args.pyc or args.compile_cython
         or args.themida_exe or args.themida_project or args.license_public_key
-        or args.runtime_signing_key or args.runtime_signing_password_env or args.copy_data
+        or args.runtime_signing_key or args.runtime_signing_password_env or args.encryption_password_env or args.copy_data
     )
     if incompatible:
         raise SatanObfError("--to-rust is a separate backend; remove VM, Cython, license, Themida, .pyc, and project-only options.")
@@ -440,6 +441,20 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
     runtime_artifacts: list[Path] = []
     if args.xor and args.runtime != "vm":
         raise SatanObfError("--xor requires --runtime vm.")
+    encryption_password: Optional[bytes] = None
+    if args.encryption_password_env:
+        if args.runtime not in {"vm", "vm2"}:
+            raise SatanObfError("--encryption-password-env requires --runtime vm or vm2.")
+        if args.xor:
+            raise SatanObfError("--encryption-password-env cannot be combined with --xor.")
+        if not args.encryption_password_env.isidentifier():
+            raise SatanObfError("--encryption-password-env must be a valid environment variable name.")
+        secret_value = os.environ.get(args.encryption_password_env)
+        if not secret_value:
+            raise SatanObfError(
+                f"Encryption password environment variable is missing or empty: {args.encryption_password_env}"
+            )
+        encryption_password = secret_value.encode("utf-8")
     if args.runtime_signing_key and args.runtime not in {"vm", "vm2"}:
         raise SatanObfError("--runtime-signing-key requires --runtime vm or vm2.")
     if args.runtime_signing_password_env and not args.runtime_signing_key:
@@ -473,8 +488,9 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                 str(args.input),
                 compressed=args.pack == "zlib",
                 xor_enabled=args.xor,
+                encryption_password=encryption_password,
             )
-            destination.parent.mkdir(parents=True, exist_ok=True)
+(parents=True, exist_ok=True)
             vm_runtime_file = build_vm_runtime(output_root)
             runtime_artifacts.append(vm_runtime_file)
             runtime_sha256 = hashlib.sha256(vm_runtime_file.read_bytes()).hexdigest()
@@ -484,6 +500,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                     payload, vm_runtime_file.name, runtime_sha256,
                     runtime_public_key=runtime_public_key,
                     runtime_signature=runtime_signature,
+                    encryption_password_env=args.encryption_password_env,
                 ),
                 encoding="utf-8",
             )
@@ -504,6 +521,8 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                     payload, vm2_runtime_file.name, runtime_sha256,
                     runtime_public_key=runtime_public_key,
                     runtime_signature=runtime_signature,
+                    encryption_password=encryption_password,
+                    encryption_password_env=args.encryption_password_env,
                 ),
                 encoding="utf-8",
             )
@@ -564,11 +583,13 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                     relative,
                     compressed=args.pack == "zlib",
                     xor_enabled=args.xor,
+                    encryption_password=encryption_password,
                 )
                 loader = render_vm_loader(
                     payload, runtime_relative, runtime_sha256,
                     runtime_public_key=runtime_public_key,
                     runtime_signature=runtime_signature,
+                    encryption_password_env=args.encryption_password_env,
                 )
                 destination.write_text(loader, encoding="utf-8")
                 generated_paths[relative] = destination
@@ -602,6 +623,8 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                     payload, runtime_relative, runtime_sha256,
                     runtime_public_key=runtime_public_key,
                     runtime_signature=runtime_signature,
+                    encryption_password=encryption_password,
+                    encryption_password_env=args.encryption_password_env,
                 )
                 destination.write_text(loader, encoding="utf-8")
                 generated_paths[relative] = destination
