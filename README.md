@@ -14,6 +14,12 @@ python -m pip install --upgrade "git+https://github.com/satanbruleur2juif/SATANO
 
 This installs the stable v2.1.0 release.
 
+The v2.1.0 tag remains the previous stable release. The newer Rust backend, Argon2id password-based encryption, and CPython 3.15 updates are currently on `main` until the next versioned release. To install those changes:
+
+~~~powershell
+python -m pip install --upgrade "satanobf[protect] @ git+https://github.com/satanbruleur2juif/SATANOBF.git@main"
+~~~
+
 ## Obfuscate a whole folder without typing its name
 
 Open PowerShell inside the folder you want to protect, then run:
