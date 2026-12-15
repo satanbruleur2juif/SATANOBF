@@ -353,7 +353,7 @@ def test_svm2_for_break_releases_iterator_before_skipping_else():
         if (opcode ^ program["opcode_key"]) == 14
         and isinstance(argument, int)
         and 0 <= argument < len(code)
-        and code[argument][0] == 3
+        and (code[argument][0] ^ program["opcode_key"]) == 3
     ]
     assert cleanup_targets
 
