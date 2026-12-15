@@ -27,16 +27,16 @@ def test_native_runtime_builds_for_current_interpreter(tmp_path: Path, monkeypat
 
 
 
-@pytest.mark.parametrize("runtime_version", [None, 2, 3])
-def test_vm2_runtime_loadability_requires_matching_instruction_format(
+@pytest.mark.parametrize("runtime_version", [None, 1, 2])
+def test_vm_runtime_reuse_requires_current_xor_format(
     tmp_path: Path, monkeypatch, runtime_version
 ):
     from importlib.machinery import ModuleSpec
 
-    from satanobf.native import _vm2_runtime_is_loadable
-    from satanobf.version import SVM2_FORMAT_VERSION
+    from satanobf.native import _vm_runtime_is_loadable
+    from satanobf.version import VM_XOR_FORMAT_VERSION
 
-    extension = tmp_path / "_satanobf_vm2.pyd"
+    extension = tmp_path / "_satanobf_vm.pyd"
     extension.write_bytes(b"test-runtime")
 
     class Loader:
@@ -44,14 +44,14 @@ def test_vm2_runtime_loadability_requires_matching_instruction_format(
             return None
 
         def exec_module(self, module):
-            module.run = lambda *args: None
+            module.__satanobf_exec__ = lambda *args: None
             if runtime_version is not None:
-                module.SVM2_FORMAT_VERSION = runtime_version
+                module.SOBF_XOR_FORMAT_VERSION = runtime_version
 
-    spec = ModuleSpec("_satanobf_vm2", Loader())
+    spec = ModuleSpec("_satanobf_vm", Loader())
     monkeypatch.setattr(
         "satanobf.native.importlib.util.spec_from_file_location",
         lambda name, path: spec,
     )
 
-    assert _vm2_runtime_is_loadable(extension) is (runtime_version == SVM2_FORMAT_VERSION)
+    assert _vm_runtime_is_loadable(extension) is (runtime_version == VM_XOR_FORMAT_VERSION)
