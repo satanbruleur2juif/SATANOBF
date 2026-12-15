@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 MAGIC = b"SOBFVM02"
-XOR_MAGIC = b"SOBFVM01"
+XOR_MAGIC = b"SOBFXOR2"
 MAX_PAYLOAD_SIZE = 64 * 1024 * 1024
 MAX_PLAIN_SIZE = 128 * 1024 * 1024
 FLAG_XOR = 0x01
@@ -32,16 +32,22 @@ class VMPayload:
 def _derive_key(seed: bytes, nonce: bytes, purpose: bytes) -> bytes:
     if len(seed) != 32 or len(nonce) != 16:
         raise ValueError("Invalid SATANOBF key material")
-    context = b"SATANOBF/v1/" + purpose + b"/" + nonce
+    context = b"SATANOBF/v2/" + purpose + b"/" + nonce
     return hashlib.blake2s(context, key=seed, digest_size=32).digest()
 
 
 def _keystream(seed: bytes, nonce: bytes, length: int) -> bytes:
+    if length < 0 or length >= 1 << 64:
+        raise ValueError("Invalid SATANOBF stream length")
     key = _derive_key(seed, nonce, b"stream")
+    length_bytes = length.to_bytes(8, "big")
     output = bytearray()
     counter = 0
     while len(output) < length:
-        block_input = b"SATANOBF/v1/block/" + nonce + counter.to_bytes(8, "big")
+        block_input = (
+            b"SATANOBF/v2/block/" + nonce + length_bytes
+            + counter.to_bytes(8, "big")
+        )
         output.extend(hashlib.blake2s(block_input, key=key, digest_size=32).digest())
         counter += 1
         if counter >= 1 << 64:
