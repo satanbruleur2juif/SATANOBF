@@ -27,6 +27,19 @@ def test_native_runtime_builds_for_current_interpreter(tmp_path: Path, monkeypat
 
 
 
+def test_vm_runtime_rejects_legacy_extension_before_loading(tmp_path: Path, monkeypatch):
+    from satanobf.native import _vm_runtime_is_loadable
+
+    extension = tmp_path / "_satanobf_vm.pyd"
+    extension.write_bytes(b"legacy-runtime-without-v2-marker")
+    monkeypatch.setattr(
+        "satanobf.native.importlib.util.spec_from_file_location",
+        lambda *args: pytest.fail("Legacy runtime should not be loaded"),
+    )
+
+    assert _vm_runtime_is_loadable(extension) is False
+
+
 @pytest.mark.parametrize("runtime_version", [None, 1, 2])
 def test_vm_runtime_reuse_requires_current_xor_format(
     tmp_path: Path, monkeypatch, runtime_version
@@ -37,7 +50,7 @@ def test_vm_runtime_reuse_requires_current_xor_format(
     from satanobf.version import VM_XOR_FORMAT_VERSION
 
     extension = tmp_path / "_satanobf_vm.pyd"
-    extension.write_bytes(b"test-runtime")
+    extension.write_bytes(b"test-runtimeSOBF_XOR_FORMAT_VERSION=2")
 
     class Loader:
         def create_module(self, spec):
