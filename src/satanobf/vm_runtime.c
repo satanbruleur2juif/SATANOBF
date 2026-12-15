@@ -543,7 +543,10 @@ static struct PyModuleDef SatanObfVMModule = {
 PyMODINIT_FUNC PyInit__satanobf_vm(void) {
     PyObject *module = PyModule_Create(&SatanObfVMModule);
     if (module == NULL) return NULL;
-    if (PyModule_AddIntConstant(module, "SOBF_XOR_FORMAT_VERSION", 2) < 0) {
+    if (PyModule_AddIntConstant(module, "SOBF_XOR_FORMAT_VERSION", 2) < 0 ||
+        PyModule_AddStringConstant(
+            module, "__satanobf_xor_format_marker__", "SOBF_XOR_FORMAT_VERSION=2"
+        ) < 0) {
         Py_DECREF(module);
         return NULL;
     }
