@@ -180,6 +180,22 @@ Place the signed SATANOBF.license beside the generated .py loader. The protected
 
 Licenses may be floating (omit --machine-id) and may have no expiry (omit --expires). The feature list is signed metadata for your application to inspect; SATANOBF does not automatically implement feature gating in your program.
 
+## Encryption and key protection
+
+The VM and SVM2 backends use AES-256-GCM authenticated encryption by default. Each payload receives fresh random key material and a fresh nonce. In the default mode, the generated loader contains an obfuscated copy of the key so it can start without asking for a secret. This is concealment, not a guarantee that a determined local analyst cannot recover the key.
+
+For deployments where the key must not be stored in the loader, use an environment variable and Argon2id:
+
+~~~powershell
+$env:SATANOBF_SECRET = Read-Host "Build/runtime secret"
+satanobf obfuscate .\main.py --runtime vm2 --encryption-password-env SATANOBF_SECRET -o .\dist
+python .\dist\main.py
+~~~
+
+Keep that environment variable set when launching the generated loader. Use a high-entropy secret and install the optional protection dependencies on both the build machine and runtime machine (python -m pip install "satanobf[protect]" on the build machine; python -m pip install cryptography argon2-cffi on a machine that only runs the loader). Argon2id uses time cost 3, 64 MiB memory, one lane, a random 16-byte salt, and derives a 256-bit AES key. The secret itself is not written into the loader. The derived key necessarily exists in process memory while the program runs.
+
+The --encryption-password-env option supports --runtime vm and --runtime vm2; it cannot be combined with --xor. XOR is a compatibility obfuscation layer, not secure encryption. Ed25519 runtime signatures authenticate the runtime publisher and SHA-256 checks its exact contents; signatures provide authenticity/integrity, not payload confidentiality. Password-protected Ed25519 private-key files can be unlocked with --runtime-signing-password-env.
+
 ## Python-to-Rust native executable
 
 The optional Rust backend translates one Python file from a deliberately limited, statically typed subset into ordinary Rust source. It does not embed CPython or bundle a Python interpreter. A stable Rust toolchain with `rustc` available on PATH is required.
