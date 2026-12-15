@@ -50,7 +50,7 @@ satanobf obfuscate .\main.py --level 5 --runtime python -o .\dist
 
 ## Native VM bootstrap
 
-VM mode keeps the entrypoint as a .py loader and stores the original code object as an AES-256-GCM encrypted payload.
+VM mode keeps the entrypoint as a .py loader and stores the compiled CPython code object in a protected payload. AES-256-GCM is the default; `--xor` selects the optional XOR-obfuscation format.
 
 ~~~powershell
 satanobf obfuscate .\main.py --level 5 --rename-private --runtime vm --xor --pack zlib -o .\dist
@@ -76,29 +76,12 @@ satanobf build-runtime --kind both -o .\runtime
 
 The VM mode still executes marshalled code objects using CPython's VM and remains specific to the target CPython version and platform. The AES-GCM key must be present in the offline loader, so an analyst who controls the client machine can recover it. Masking the key and using short variable names deter casual inspection but do not provide secrecy against a determined reverse engineer.
 
-The optional `--xor` mode selects the native BLAKE2s-derived XOR container instead of the default AES-256-GCM payload. The generated .py bootstrap uses a custom Base512 (512 private-use Unicode symbols) representation, XOR-masked internal strings, and short identifiers. The Base512 layer is only an encoding; XOR is obfuscation and is weaker than AES-GCM. The paired `.pyd` remains the native CPython-VM runtime, shared by every loader in a project.
+The optional `--xor` mode uses a versioned BLAKE2s-derived stream with a fresh 256-bit seed and 128-bit nonce. Its key derivation and counter blocks are domain-separated and bound to the total payload length; the native runtime checks the versioned payload and its consistency digest. The seed is carried with the payload, so this is an obfuscation layer with corruption checks, not secure encryption. AES-256-GCM remains the recommended choice when confidentiality matters. The generated .py bootstrap uses the custom Base512 representation, XOR-masked internal strings, and short identifiers.
 
 ~~~powershell
 satanobf obfuscate .\mon_projet --level 5 --rename-private --runtime vm --xor --pack zlib -o .\dist
 ~~~
 
-## Custom native SVM2 interpreter
-
-SVM2 is a separate native C instruction interpreter. It compiles a documented subset of Python syntax into SATANOBF's own versioned instruction format; the runtime does not deserialize marshal data or call PyEval_EvalCode.
-
-~~~powershell
-satanobf obfuscate .\main.py --level 5 --rename-private --runtime vm2 -o .\dist
-satanobf all --level 5 --rename-private --runtime vm2
-satanobf build-runtime --kind vm2 -o .\runtime
-~~~
-
-SVM2 currently supports module code, required positional/keyword function parameters without closures, assignments and unpacking, arithmetic and basic comparisons, boolean expressions, if/while/for (including loop-else), positional and keyword calls, common collections, attributes, indexing and slices, f-strings, and absolute imports. Unsupported syntax is rejected during compilation with a source location rather than silently emitted.
-
-SVM2 supports simple classes with methods and inheritance, plus `try/except/else` handlers with typed or bare handlers, exception binding, and reraising unmatched exceptions. `finally` blocks and `raise from` are not supported. Other unsupported syntax includes context managers, async code, generators, lambdas, comprehensions, decorators, closures, relative or wildcard imports, chained comparisons, default or variadic function parameters, `assert`, `global`/`nonlocal`, annotations, starred call arguments, dictionary unpacking, zero-argument `super()`, class decorators/metaclasses, augmented assignment to attributes/subscripts, and future imports. SVM2 requires zlib packing and does not currently embed the offline license guard; it rejects --pack none and --license-public-key. Keep the legacy --runtime vm mode for broader compatibility with ordinary Python syntax.
-
-An optional `--runtime-signing-key` signs the native runtime SHA-256 digest with Ed25519; the loader verifies the signature using the embedded public key. This confirms the runtime came from the holder of the signing key, but it does not prevent an analyst controlling the client from patching the local verifier.
-
-The SVM2 payload is compressed and encrypted with AES-256-GCM. The generated loader uses a custom Base512 representation and verifies the native runtime against an inline SHA-256 digest. The AES key must still be present in the client-side loader; an analyst controlling the machine can recover it. Base512 is an encoding, not encryption, and the native extension remains specific to the target CPython ABI and platform. SVM2 is a custom bytecode interpreter, not a standalone Python implementation and not a guarantee that code cannot be recovered.
 
 ## Levels
 
@@ -146,11 +129,11 @@ python -m pip install -e ".[dev]"
 python -m pytest
 ~~~
 
-The tests cover AST transformations, runtime decoding, native extension builds, legacy VM payload execution, SVM2 compilation and native execution, unsupported-syntax rejection, payload/runtime tampering, inline runtime verification, and signed-license validation.
+The tests cover AST transformations, runtime decoding, native extension builds, VM payload execution, XOR format/version validation, payload/runtime tampering, inline runtime verification, and signed-license validation.
 
 ## Limitations and responsible use
 
-Standard source obfuscation raises the effort required for casual inspection. VM mode adds AES-256-GCM encryption, but its decryption key remains in the client-side loader and can be recovered by someone who controls the machine. Neither mode makes client-side code impossible to recover. SVM2 deliberately supports a smaller Python subset than the legacy CPython-VM mode.
+Standard source obfuscation raises the effort required for casual inspection. VM mode adds AES-256-GCM encryption, but its decryption key remains in the client-side loader and can be recovered by someone who controls the machine. Neither mode makes client-side code impossible to recover.
 
 ## License
 
@@ -190,19 +173,19 @@ Licenses may be floating (omit --machine-id) and may have no expiry (omit --expi
 
 ## Encryption and key protection
 
-The VM and SVM2 backends use AES-256-GCM authenticated encryption by default. Each payload receives fresh random key material and a fresh nonce. In the default mode, the generated loader contains an obfuscated copy of the key so it can start without asking for a secret. This is concealment, not a guarantee that a determined local analyst cannot recover the key.
+The VM backend uses AES-256-GCM authenticated encryption by default. Each payload receives fresh random key material and a fresh nonce. In the default mode, the generated loader contains an obfuscated copy of the key so it can start without asking for a secret. This is concealment, not a guarantee that a determined local analyst cannot recover the key.
 
 For deployments where the key must not be stored in the loader, use an environment variable and Argon2id:
 
 ~~~powershell
 $env:SATANOBF_SECRET = Read-Host "Build/runtime secret"
-satanobf obfuscate .\main.py --runtime vm2 --encryption-password-env SATANOBF_SECRET -o .\dist
+satanobf obfuscate .\main.py --runtime vm --encryption-password-env SATANOBF_SECRET -o .\dist
 python .\dist\main.py
 ~~~
 
 Keep that environment variable set when launching the generated loader. Use a high-entropy secret and install the optional protection dependencies on both the build machine and runtime machine (python -m pip install "satanobf[protect]" on the build machine; python -m pip install cryptography argon2-cffi on a machine that only runs the loader). Argon2id uses time cost 3, 64 MiB memory, one lane, a random 16-byte salt, and derives a 256-bit AES key. The secret itself is not written into the loader. The derived key necessarily exists in process memory while the program runs.
 
-The --encryption-password-env option supports --runtime vm and --runtime vm2; it cannot be combined with --xor. XOR is a compatibility obfuscation layer, not secure encryption. Ed25519 runtime signatures authenticate the runtime publisher and SHA-256 checks its exact contents; signatures provide authenticity/integrity, not payload confidentiality. Password-protected Ed25519 private-key files can be unlocked with --runtime-signing-password-env.
+The --encryption-password-env option supports --runtime vm; it cannot be combined with --xor. XOR is a compatibility obfuscation layer, not secure encryption. Ed25519 runtime signatures authenticate the runtime publisher and SHA-256 checks its exact contents; signatures provide authenticity/integrity, not payload confidentiality. Password-protected Ed25519 private-key files can be unlocked with --runtime-signing-password-env.
 
 ## Python-to-Rust native executable
 
@@ -222,7 +205,7 @@ satanobf obfuscate .\\main.py --to-rust --compile --rust-optimize 3 --verify -o 
 
 On Windows, the output is `dist\\main.rs` and `dist\\main.exe`. You may pass `--rustc` to select a compiler. Supported constructs include typed functions (parameters need annotations), scalar values (`int`, `float`, `bool`, `str`), arithmetic, comparisons, boolean conditions, `if`, `while`, `for ... in range(...)` with step one, `print`, f-strings, and simple returns. Imports, classes, collections, exceptions, async code, dynamic Python behavior, and untyped function parameters are rejected with a source location. Python integers are limited to signed 64-bit values. Review and test the generated executable.
 
-The Rust backend is separate from VM encryption. AES-256-GCM protects VM/VM2 payloads; a native Rust executable is compiled machine code, not an encrypted Python payload. Distributed executables can still be reverse-engineered.
+The Rust backend is separate from VM encryption. AES-256-GCM protects VM payloads; a native Rust executable is compiled machine code, not an encrypted Python payload. Distributed executables can still be reverse-engineered.
 
 ## Cython native module compilation
 
@@ -248,10 +231,10 @@ SATANOBF invokes Themida's documented /protect flow with explicit input and outp
 
 ## Build verification and reports
 
-Run a compatibility check before choosing SVM2:
+Check Python syntax before obfuscating:
 
 ~~~powershell
-satanobf check .\main.py --runtime vm2
+satanobf check .\main.py
 ~~~
 
 After an obfuscation build, `--verify` syntax-checks generated Python loaders
