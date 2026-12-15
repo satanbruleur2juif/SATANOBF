@@ -8,7 +8,7 @@ import sysconfig
 from pathlib import Path
 from typing import Union
 
-from .version import SVM2_FORMAT_VERSION
+from .version import VM_XOR_FORMAT_VERSION
 
 PathLike = Union[str, Path]
 
@@ -24,7 +24,10 @@ def _vm_runtime_is_loadable(extension: Path) -> bool:
         module = importlib.util.module_from_spec(spec)
         sys.modules["_satanobf_vm"] = module
         spec.loader.exec_module(module)
-        return callable(getattr(module, "__satanobf_exec__", None))
+        return (
+            callable(getattr(module, "__satanobf_exec__", None))
+            and getattr(module, "SOBF_XOR_FORMAT_VERSION", None) == VM_XOR_FORMAT_VERSION
+        )
     except (ImportError, OSError, RuntimeError, TypeError):
         return False
     finally:
@@ -51,41 +54,6 @@ def build_vm_runtime(output_dir: PathLike) -> Path:
             return existing
 
     return _build_extension(destination, "vm_runtime.c", "_satanobf_vm")
-
-
-def _vm2_runtime_is_loadable(extension: Path) -> bool:
-    if not extension.is_file() or extension.is_symlink() or extension.stat().st_size == 0:
-        return False
-    spec = importlib.util.spec_from_file_location("_satanobf_vm2", str(extension))
-    if spec is None or spec.loader is None:
-        return False
-    previous = sys.modules.get("_satanobf_vm2")
-    try:
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["_satanobf_vm2"] = module
-        spec.loader.exec_module(module)
-        return (
-            callable(getattr(module, "run", None))
-            and getattr(module, "SVM2_FORMAT_VERSION", None) == SVM2_FORMAT_VERSION
-        )
-    except (ImportError, OSError, RuntimeError, TypeError):
-        return False
-    finally:
-        if previous is None:
-            sys.modules.pop("_satanobf_vm2", None)
-        else:
-            sys.modules["_satanobf_vm2"] = previous
-
-
-def build_vm2_runtime(output_dir: PathLike) -> Path:
-    destination = Path(output_dir).resolve()
-    destination.mkdir(parents=True, exist_ok=True)
-    extension_suffix = sysconfig.get_config_var("EXT_SUFFIX")
-    if extension_suffix:
-        existing = destination / f"_satanobf_vm2{extension_suffix}"
-        if _vm2_runtime_is_loadable(existing):
-            return existing
-    return _build_extension(destination, "vm2_runtime.c", "_satanobf_vm2")
 
 
 def _build_extension(output_dir: PathLike, source_name: str, module_name: str) -> Path:
