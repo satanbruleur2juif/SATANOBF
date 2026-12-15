@@ -2,6 +2,8 @@
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
 
+Supported interpreters: CPython 3.9 through 3.15. Native `.pyd` runtimes are built for each CPython ABI; a runtime compiled for one Python minor version is not interchangeable with another.
+
 ## Install
 
 Stable release:
@@ -51,7 +53,7 @@ satanobf obfuscate .\main.py --level 5 --rename-private --runtime vm --xor --pac
 Expected output:
 
 - `dist\main.py` — Python bootstrap with a custom Base512 private-use-symbol payload.
-- `dist\_satanobf_vm.cp314-win_amd64.pyd` — native runtime for the active Python 3.14 x64 installation (the exact filename varies).
+- `dist\_satanobf_vm.cp315-win_amd64.pyd` — example native runtime for CPython 3.15 x64 on Windows (the exact filename varies).
 
 
 AES-256-GCM encrypts the marshalled Python code object. The loader contains the ciphertext in the custom Base512 private-use-symbol representation; the decryption key is stored as masked bytes and decoded through short generated names such as v1 and v2. Zlib compression is applied before encryption when the zlib pack mode is selected.
