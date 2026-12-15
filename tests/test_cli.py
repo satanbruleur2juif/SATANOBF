@@ -38,10 +38,37 @@ def test_cli_pyc_option_creates_bytecode(tmp_path: Path):
     assert list((output / "__pycache__").glob("input.*.pyc"))
 
 
-def test_cli_rejects_xor_without_vm_runtime(tmp_path: Path):
+def test_cli_source_xor_works_without_vm_or_companion_runtime(tmp_path: Path):
+    import runpy
+
     source = tmp_path / "input.py"
-    source.write_text("VALUE = 1\n", encoding="utf-8")
-    assert main(["obfuscate", str(source), "--xor", "-o", str(tmp_path / "dist")]) == 2
+    output = tmp_path / "dist"
+    source.write_text(
+        "MESSAGE = 'source xor works'\n"
+        "NUMBER = 1234567\n"
+        "DATA = b'payload\\x00\\xff'\n"
+        "RATIO = 0.1\n"
+        "def repeat():\n"
+        "    for _ in range(15):\n"
+        "        len('inside loop')\n"
+        "repeat()\n",
+        encoding="utf-8",
+    )
+    assert main([
+        "obfuscate", str(source), "--level", "5", "--xor",
+        "--runtime", "none", "--verify", "-o", str(output),
+    ]) == 0
+    generated = output / "input.py"
+    transformed = generated.read_text(encoding="utf-8")
+    assert "source xor works" not in transformed
+    assert "satanobf_runtime" not in transformed
+    assert not (output / "satanobf_runtime.py").exists()
+    assert not list(output.glob("_satanobf_vm*"))
+    namespace = runpy.run_path(str(generated))
+    assert namespace["MESSAGE"] == "source xor works"
+    assert namespace["NUMBER"] == 1234567
+    assert namespace["DATA"] == b"payload\x00\xff"
+    assert namespace["RATIO"].hex() == (0.1).hex()
 
 
 def test_obfuscate_all_uses_current_directory_without_folder_argument(tmp_path: Path, monkeypatch):

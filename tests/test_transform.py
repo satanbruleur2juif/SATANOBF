@@ -171,3 +171,40 @@ EXPRESSION = "left" if predicate(True) else "right"
     assert scope["RESULT_FALSE"] == "no"
     assert scope["EXPRESSION"] == "left"
     assert scope["events"] == [True, False, True]
+
+
+
+def test_strong_xor_literals_are_cached_and_self_contained():
+    source = (
+        "MESSAGE = 'strong xor literal'\n"
+        "NUMBER = 987654321\n"
+        "DATA = b'private-bytes\\x00\\xff'\n"
+        "RATIO = 0.125\n"
+        "def repeat():\n"
+        "    for _ in range(20):\n"
+        "        len('cached loop literal')\n"
+        "repeat()\n"
+    )
+    result = obfuscate_source(
+        source,
+        options=ObfuscationOptions(
+            encode_strings=True,
+            encode_numbers=True,
+            encode_bytes=True,
+            encode_floats=True,
+            strong_xor=True,
+            use_runtime=False,
+            encoding_rounds=3,
+        ),
+    )
+    assert "strong xor literal" not in result.code
+    assert "private-bytes" not in result.code
+    assert "SATANOBF-XOR-V2" in result.code
+    assert "satanobf_runtime" not in result.code
+    scope = execute(result.code)
+    assert scope["MESSAGE"] == "strong xor literal"
+    assert scope["NUMBER"] == 987654321
+    assert scope["DATA"] == b"private-bytes\x00\xff"
+    assert scope["RATIO"].hex() == (0.125).hex()
+    text_decoder = next(value for name, value in scope.items() if name.startswith("_sb_text"))
+    assert text_decoder.cache_info().hits >= 19

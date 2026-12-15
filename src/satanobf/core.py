@@ -31,6 +31,7 @@ class ObfuscationOptions:
     control_flow: bool = False
     encoding_rounds: int = 1
     use_runtime: bool = False
+    strong_xor: bool = False
     rename_builtins: bool = False
     rename_private: bool = False
     license_public_key: Optional[bytes] = None
@@ -59,6 +60,7 @@ def obfuscate_source(source: str, *, options: Optional[ObfuscationOptions] = Non
             control_flow=selected.control_flow,
             encoding_rounds=selected.encoding_rounds,
             use_runtime=selected.use_runtime,
+            strong_xor=selected.strong_xor,
             rename_builtins=selected.rename_builtins,
             rename_private=selected.rename_private,
             license_public_key=selected.license_public_key,

@@ -65,7 +65,7 @@ The opt-in `--rename-private` pass changes underscore-prefixed top-level functio
 
 ## Runtime boundary
 
-Generated scripts import a companion satanobf_runtime.py. That facade tries to import _satanobf_runtime, a native CPython extension. If the extension is absent or not compatible with the current interpreter, the runtime uses its Python implementation instead. The native extension is deliberately small: it provides an XOR byte decoder, not a Python VM or an anti-analysis subsystem.
+Generated scripts using `--runtime python` import a companion satanobf_runtime.py. That facade tries to import _satanobf_runtime, a native CPython extension; if it is absent or incompatible, the pure-Python implementation is used. Decoded literal values are cached so a string or integer inside a hot loop is not decoded again on every iteration. With `--runtime none`, cached decoder helpers are embedded directly in the generated source. In this self-contained mode, `--xor` uses a versioned BLAKE2s stream with a per-literal seed, nonce, and length binding.
 
 The CLI can compile this extension for the active interpreter with --runtime native or satanobf build-runtime. On Windows the result is a .pyd; on Linux and macOS it is a .so. Native extensions are tied to the Python ABI, operating system, and CPU architecture. A separately built extension is needed for each supported target.
 
@@ -128,3 +128,15 @@ In the default mode, a random AES-256-GCM key is obfuscated in the loader for au
 ## CPython compatibility
 
 SATANOBF targets CPython 3.9 through 3.15. Windows CI runs the unit suite and builds the native literal-decoder and VM extensions for each listed CPython minor version. A compiled extension is tied to its CPython ABI, operating system, and architecture, so distribute the matching runtime build for the target interpreter. Python 3.15 support uses Cython 3.3 or newer for Cython-based native module builds.
+
+
+
+## Self-contained source XOR
+
+Use `satanobf obfuscate INPUT.py --level 5 --xor --runtime none` to encode
+string, integer, bytes, and float literals without the VM runtime or a companion
+runtime module. The generated decoder relies only on `hashlib` and `functools`
+from the Python standard library. Decoder results are memoized after first use.
+XOR and its embedded seed are reversible by someone who can inspect or execute
+the protected artifact; this raises casual inspection effort but does not provide
+cryptographic confidentiality.

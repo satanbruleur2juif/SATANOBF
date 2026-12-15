@@ -62,11 +62,11 @@ def _build_parser() -> argparse.ArgumentParser:
         command_parser.add_argument("--control-flow", action="store_true",
                                     help="Invert conditional branches while preserving behavior.")
         command_parser.add_argument("--runtime", choices=("python", "native", "vm", "none"), default="python",
-                                    help="vm = native CPython bytecode launcher.")
+                                    help="none = inline decoder; vm = native CPython bytecode launcher.")
         command_parser.add_argument("--pack", choices=("zlib", "none"), default="zlib",
                                     help="Compress VM payload before encoding it (default: zlib).")
         command_parser.add_argument("--xor", action="store_true",
-                                    help="Use the native BLAKE2s-derived XOR VM format instead of AES-GCM; requires --runtime vm.")
+                                    help="Use versioned BLAKE2s XOR masking for literals (or the VM payload when --runtime vm).")
         command_parser.add_argument("--pyc", action="store_true", help="Also compile output to ordinary Python bytecode (.pyc).")
         command_parser.add_argument("--map-file", type=Path, help="Write the private reverse-name mapping JSON.")
         command_parser.add_argument("--copy-data", action="store_true", help="Copy non-Python data files (opt-in).")
@@ -150,13 +150,14 @@ def _selected_options(args: argparse.Namespace) -> ObfuscationOptions:
         builtins = False
     return ObfuscationOptions(
         rename_locals=not args.no_rename_locals,
-        encode_strings=(strings or args.strings),
-        encode_numbers=(numbers or args.numbers),
-        encode_bytes=args.encode_bytes,
-        encode_floats=args.encode_floats,
+        encode_strings=(strings or args.strings or (args.xor and args.runtime != "vm")),
+        encode_numbers=(numbers or args.numbers or (args.xor and args.runtime != "vm")),
+        encode_bytes=(args.encode_bytes or (args.xor and args.runtime != "vm")),
+        encode_floats=(args.encode_floats or (args.xor and args.runtime != "vm")),
         control_flow=args.control_flow,
         encoding_rounds=rounds,
         use_runtime=args.runtime not in {"none", "vm"},
+        strong_xor=args.xor and args.runtime != "vm",
         rename_builtins=builtins,
         rename_private=args.rename_private,
         license_public_key=load_public_key(args.license_public_key) if args.license_public_key else None,
@@ -428,8 +429,6 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
     vm_runtime_file: Optional[Path] = None
     generated_paths: dict[str, Path] = {}
     runtime_artifacts: list[Path] = []
-    if args.xor and args.runtime != "vm":
-        raise SatanObfError("--xor requires --runtime vm.")
     encryption_password: Optional[bytes] = None
     if args.encryption_password_env:
         if args.runtime != "vm":
@@ -582,7 +581,9 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             print("Payload: AES-256-GCM authenticated encryption; decryption key is embedded in an obfuscated form.")
         print("Loader: custom Base512 representation, XOR-masked strings and short generated identifiers.")
         print("Runtime verification is embedded in the loader; no checksum sidecar is generated.")
-    elif args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers or selected.encode_bytes or selected.encode_floats)):
+    elif args.xor:
+        print("Literal encoding: versioned BLAKE2s-derived XOR stream with per-literal seed and nonce; decoded values are cached. Use --runtime none for a self-contained file. This is obfuscation, not encryption.")
+    if args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers or selected.encode_bytes or selected.encode_floats)):
         runtime_file = _copy_runtime_helper(output_root)
         print(f"Runtime: {runtime_file}")
         if args.runtime == "native":
@@ -680,7 +681,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "info":
             print(f"SATANOBF {__version__}")
             print("Levels: 1=rename locals, 2=+BLAKE2s-derived XOR strings, 3=+XOR integers, 4=+2 seed-derivation rounds and aliases, 5=+3 rounds.")
-            print("VM mode: AES-256-GCM by default; --xor selects the versioned BLAKE2s XOR-obfuscation format. This mode executes marshalled CPython code objects.")
+            print("Source --xor: versioned BLAKE2s stream masking for literals; --runtime none keeps its decoder inline. This is obfuscation, not encryption.")
+            print("VM mode: AES-256-GCM by default; --xor selects the versioned BLAKE2s XOR-obfuscation format for the VM payload.")
             print("Runtime choices: python/native literal decoder or vm native CPython launcher.")
             print("Built-in aliasing is conservative and skips names shadowed anywhere in the module.")
             print("Private renaming: --rename-private renames underscore-prefixed definitions and supported internal call sites; public names stay stable.")

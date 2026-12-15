@@ -48,7 +48,13 @@ This keeps the output as Python source and ships `satanobf_runtime.py` plus the 
 satanobf obfuscate .\main.py --level 5 --runtime python -o .\dist
 ~~~
 
-## Native VM bootstrap
+For self-contained source output with no VM binary and no companion runtime module:
+
+~~~powershell
+satanobf obfuscate .\main.py --level 5 --xor --runtime none --verify -o .\dist
+~~~
+
+In source mode, `--xor` masks string, integer, bytes, and float literals with a per-literal 256-bit seed and 128-bit nonce. With `--runtime none`, the decoder is embedded in the generated Python file and uses only the standard library. Decoded values are cached after first use, so loops do not repeatedly derive the same stream. No VM `.pyd`, native extension, or `satanobf_runtime.py` is required.
 
 VM mode keeps the entrypoint as a .py loader and stores the compiled CPython code object in a protected payload. AES-256-GCM is the default; `--xor` selects the optional XOR-obfuscation format.
 
@@ -76,7 +82,7 @@ satanobf build-runtime --kind both -o .\runtime
 
 The VM mode still executes marshalled code objects using CPython's VM and remains specific to the target CPython version and platform. The AES-GCM key must be present in the offline loader, so an analyst who controls the client machine can recover it. Masking the key and using short variable names deter casual inspection but do not provide secrecy against a determined reverse engineer.
 
-The optional `--xor` mode uses a versioned BLAKE2s-derived stream with a fresh 256-bit seed and 128-bit nonce. Its key derivation and counter blocks are domain-separated and bound to the total payload length; the native runtime checks the versioned payload and its consistency digest. The seed is carried with the payload, so this is an obfuscation layer with corruption checks, not secure encryption. AES-256-GCM remains the recommended choice when confidentiality matters. The generated .py bootstrap uses the custom Base512 representation, XOR-masked internal strings, and short identifiers.
+For VM builds, `--xor` continues to select the versioned BLAKE2s-derived XOR payload format instead of AES-GCM. For source builds, `--xor --runtime none` selects inline per-literal decoding. Both XOR modes are reversible obfuscation layers, not secure encryption: the information needed to reconstruct plaintext remains in the generated artifact. Decoded source literals are cached after first use to avoid repeating the same BLAKE2s work in hot loops. AES-256-GCM is the authenticated-encryption option for VM payloads, although a key embedded in a client-side loader can still be recovered by a local analyst.
 
 ~~~powershell
 satanobf obfuscate .\mon_projet --level 5 --rename-private --runtime vm --xor --pack zlib -o .\dist

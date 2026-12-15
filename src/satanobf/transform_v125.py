@@ -153,28 +153,95 @@ def _alias_preamble(aliases: Dict[str, str]) -> List[ast.stmt]:
     return result
 
 
-def _blake2s_keystream(seed: bytes, length: int) -> bytes:
-    """Derive a deterministic byte mask from a per-literal 256-bit seed."""
+def _blake2s_keystream(seed: bytes, length: int, nonce: bytes = b"") -> bytes:
+    """Derive a BLAKE2s stream; nonce mode is domain-separated and length-bound."""
     output = bytearray()
     counter = 0
+    prefix = (
+        b"SATANOBF-XOR-V2\x00" + nonce + length.to_bytes(8, "big")
+        if nonce else b""
+    )
     while len(output) < length:
-        block = hashlib.blake2s(
-            counter.to_bytes(8, "big"), key=seed, digest_size=32
-        ).digest()
+        counter_bytes = counter.to_bytes(8, "big")
+        material = prefix + counter_bytes if nonce else counter_bytes
+        block = hashlib.blake2s(material, key=seed, digest_size=32).digest()
         output.extend(block)
         counter += 1
     return bytes(output[:length])
 
 
+def _inline_xor_helper_source(
+    helper: str, hash_alias: str, cache_alias: str, kind: str
+) -> str:
+    """Build a self-contained literal decoder backed only by the Python standard library."""
+    conversion = {
+        "text": "return decoded.decode('utf-8', 'surrogatepass')",
+        "number": "return int.from_bytes(decoded, 'big')",
+        "bytes": "return decoded",
+        "float": "return float.fromhex(decoded.decode('ascii'))",
+    }
+    if kind not in conversion:
+        raise ValueError(f"Unsupported literal kind: {kind}")
+    return (
+        f"@{cache_alias}.lru_cache(maxsize=None)\n"
+        f"def {helper}(data, seed, nonce, _bytes=bytes, _hash={hash_alias}.blake2s):\n"
+        "    key = _bytes(seed)\n"
+        "    iv = _bytes(nonce)\n"
+        "    size = len(data)\n"
+        "    prefix = b'SATANOBF-XOR-V2\\x00' + iv + size.to_bytes(8, 'big')\n"
+        "    stream = bytearray()\n"
+        "    for counter in range((size + 31) // 32):\n"
+        "        material = prefix + counter.to_bytes(8, 'big')\n"
+        "        stream.extend(_hash(material, key=key, digest_size=32).digest())\n"
+        "    decoded = _bytes(value ^ stream[index] for index, value in enumerate(data))\n"
+        f"    {conversion[kind]}\n"
+    )
+
+
+def _legacy_literal_helper_source(helper: str, cache_alias: str, kind: str) -> str:
+    """Build a cached one-file decoder for the original portable XOR format."""
+    return {
+        "text": (
+            f"@{cache_alias}.lru_cache(maxsize=None)\n"
+            f"def {helper}(data, keys, _bytes=bytes):\n"
+            "    for key in reversed(keys):\n"
+            "        data = _bytes((item ^ key for item in data))\n"
+            "    return data.decode('utf-8', 'surrogatepass')\n"
+        ),
+        "number": (
+            f"@{cache_alias}.lru_cache(maxsize=None)\n"
+            f"def {helper}(data, keys, _bytes=bytes, _int=int):\n"
+            "    for key in reversed(keys):\n"
+            "        data = _bytes((item ^ key for item in data))\n"
+            "    return _int.from_bytes(data, 'big')\n"
+        ),
+        "bytes": (
+            f"@{cache_alias}.lru_cache(maxsize=None)\n"
+            f"def {helper}(data, keys, _bytes=bytes):\n"
+            "    for key in reversed(keys):\n"
+            "        data = _bytes((item ^ key for item in data))\n"
+            "    return data\n"
+        ),
+        "float": (
+            f"@{cache_alias}.lru_cache(maxsize=None)\n"
+            f"def {helper}(data, keys, _bytes=bytes):\n"
+            "    for key in reversed(keys):\n"
+            "        data = _bytes((item ^ key for item in data))\n"
+            "    return float.fromhex(data.decode('ascii'))\n"
+        ),
+    }[kind]
+
+
 class _LiteralEncoder(ast.NodeTransformer):
     def __init__(self, helper: str, method: str, protected: Set[int], rounds: int,
-                 runtime_alias: Optional[str], kind: str) -> None:
+                 runtime_alias: Optional[str], kind: str, strong_xor: bool = False) -> None:
         self.helper = helper
         self.method = method
         self.protected = protected
         self.rounds = rounds
         self.runtime_alias = runtime_alias
         self.kind = kind
+        self.strong_xor = strong_xor
         self.used = False
 
     def visit_Constant(self, node: ast.Constant) -> ast.AST:
@@ -191,7 +258,25 @@ class _LiteralEncoder(ast.NodeTransformer):
             width = max(1, (node.value.bit_length() + 7) // 8)
             raw = node.value.to_bytes(width, "big", signed=False)
 
-        if self.runtime_alias:
+        if self.strong_xor:
+            seed = secrets.token_bytes(32)
+            for round_index in range(self.rounds):
+                seed = hashlib.blake2s(
+                    b"SATANOBF-SEED-V2" + bytes((round_index,)),
+                    key=seed, digest_size=32,
+                ).digest()
+            nonce = secrets.token_bytes(16)
+            stream = _blake2s_keystream(seed, len(raw), nonce)
+            encoded = bytes(value ^ mask for value, mask in zip(raw, stream))
+            parameters = (seed, nonce)
+            if self.runtime_alias:
+                function = ast.Attribute(
+                    value=ast.Name(id=self.runtime_alias, ctx=ast.Load()),
+                    attr=self.method, ctx=ast.Load(),
+                )
+            else:
+                function = ast.Name(id=self.helper, ctx=ast.Load())
+        elif self.runtime_alias:
             seed = secrets.token_bytes(32)
             for round_index in range(self.rounds):
                 seed = hashlib.blake2s(
@@ -200,7 +285,7 @@ class _LiteralEncoder(ast.NodeTransformer):
             stream = _blake2s_keystream(seed, len(raw))
             encoded = bytes(value ^ mask for value, mask in zip(raw, stream))
             parameters = seed
-            function: ast.expr = ast.Attribute(
+            function = ast.Attribute(
                 value=ast.Name(id=self.runtime_alias, ctx=ast.Load()),
                 attr=self.method, ctx=ast.Load(),
             )
@@ -212,14 +297,21 @@ class _LiteralEncoder(ast.NodeTransformer):
             parameters = keys
             function = ast.Name(id=self.helper, ctx=ast.Load())
 
-        call = ast.Call(
-            func=function,
-            args=[
-                ast.Tuple(elts=[ast.Constant(value=value) for value in encoded], ctx=ast.Load()),
-                ast.Tuple(elts=[ast.Constant(value=value) for value in parameters], ctx=ast.Load()),
-            ],
-            keywords=[],
+        data_argument = ast.Tuple(
+            elts=[ast.Constant(value=value) for value in encoded], ctx=ast.Load()
         )
+        if self.strong_xor:
+            arguments = [
+                data_argument,
+                ast.Constant(value=parameters[0]),
+                ast.Constant(value=parameters[1]),
+            ]
+        else:
+            arguments = [
+                data_argument,
+                ast.Tuple(elts=[ast.Constant(value=value) for value in parameters], ctx=ast.Load()),
+            ]
+        call = ast.Call(func=function, args=arguments, keywords=[])
         self.used = True
         return ast.copy_location(call, node)
 
@@ -257,6 +349,7 @@ def transform_source(
     control_flow: bool = False,
     encoding_rounds: int = 1,
     use_runtime: bool = False,
+    strong_xor: bool = False,
     rename_builtins: bool = False,
     rename_private: bool = False,
     license_public_key: Optional[bytes] = None,
@@ -307,6 +400,10 @@ def transform_source(
     runtime_alias = _unique_identifier(tree, "_sbrt") if use_runtime and (
         encode_numbers or encode_bytes or encode_floats or (encode_strings and not future_annotations)
     ) else None
+    inline_cache_alias = _unique_identifier(tree, "_sbc") if not use_runtime else None
+    inline_hash_alias = _unique_identifier(tree, "_sbh") if strong_xor and not use_runtime else None
+    inline_cache_imported = False
+    inline_hash_imported = False
     helpers: List[str] = []
     runtime_used = False
     if license_public_key is not None:
@@ -331,18 +428,22 @@ def transform_source(
             protected = _docstring_nodes(tree) | _pattern_constant_nodes(tree) | _fstring_constant_nodes(tree)
             encoder = _LiteralEncoder(
                 _unique_identifier(tree, "_sb_text"), "decode_text", protected,
-                encoding_rounds, runtime_alias, "text",
+                encoding_rounds, runtime_alias, "text", strong_xor,
             )
             tree = encoder.visit(tree)
             runtime_used = runtime_used or (encoder.used and runtime_alias is not None)
             if encoder.used and runtime_alias is None:
                 helper = encoder.helper
-                helpers.append(
-                    f"def {helper}(data, keys, _bytes=bytes):\n"
-                    "    for key in reversed(keys):\n"
-                    "        data = _bytes((item ^ key for item in data))\n"
-                    "    return data.decode('utf-8', 'surrogatepass')\n"
-                )
+                if not inline_cache_imported:
+                    helpers.append(f"import functools as {inline_cache_alias}")
+                    inline_cache_imported = True
+                if strong_xor:
+                    if not inline_hash_imported:
+                        helpers.append(f"import hashlib as {inline_hash_alias}")
+                        inline_hash_imported = True
+                    helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "text"))
+                else:
+                    helpers.append(_legacy_literal_helper_source(helper, inline_cache_alias, "text"))
 
     if encode_numbers:
         protected = _pattern_constant_nodes(tree)
@@ -350,18 +451,22 @@ def transform_source(
             protected |= _annotation_constant_nodes(tree)
         encoder = _LiteralEncoder(
             _unique_identifier(tree, "_sb_number"), "decode_int", protected,
-            encoding_rounds, runtime_alias, "number",
+            encoding_rounds, runtime_alias, "number", strong_xor,
         )
         tree = encoder.visit(tree)
         runtime_used = runtime_used or (encoder.used and runtime_alias is not None)
         if encoder.used and runtime_alias is None:
             helper = encoder.helper
-            helpers.append(
-                f"def {helper}(data, keys, _bytes=bytes, _int=int):\n"
-                "    for key in reversed(keys):\n"
-                "        data = _bytes((item ^ key for item in data))\n"
-                "    return _int.from_bytes(data, 'big')\n"
-            )
+            if not inline_cache_imported:
+                helpers.append(f"import functools as {inline_cache_alias}")
+                inline_cache_imported = True
+            if strong_xor:
+                if not inline_hash_imported:
+                    helpers.append(f"import hashlib as {inline_hash_alias}")
+                    inline_hash_imported = True
+                helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "number"))
+            else:
+                helpers.append(_legacy_literal_helper_source(helper, inline_cache_alias, "number"))
 
     if encode_bytes:
         protected = _pattern_constant_nodes(tree)
@@ -369,18 +474,22 @@ def transform_source(
             protected |= _annotation_constant_nodes(tree)
         encoder = _LiteralEncoder(
             _unique_identifier(tree, "_sb_bytes"), "decode_bytes", protected,
-            encoding_rounds, runtime_alias, "bytes",
+            encoding_rounds, runtime_alias, "bytes", strong_xor,
         )
         tree = encoder.visit(tree)
         runtime_used = runtime_used or (encoder.used and runtime_alias is not None)
         if encoder.used and runtime_alias is None:
             helper = encoder.helper
-            helpers.append(
-                f"def {helper}(data, keys, _bytes=bytes):\n"
-                "    for key in reversed(keys):\n"
-                "        data = _bytes((item ^ key for item in data))\n"
-                "    return data\n"
-            )
+            if not inline_cache_imported:
+                helpers.append(f"import functools as {inline_cache_alias}")
+                inline_cache_imported = True
+            if strong_xor:
+                if not inline_hash_imported:
+                    helpers.append(f"import hashlib as {inline_hash_alias}")
+                    inline_hash_imported = True
+                helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "bytes"))
+            else:
+                helpers.append(_legacy_literal_helper_source(helper, inline_cache_alias, "bytes"))
 
     if encode_floats:
         protected = _pattern_constant_nodes(tree)
@@ -388,18 +497,22 @@ def transform_source(
             protected |= _annotation_constant_nodes(tree)
         encoder = _LiteralEncoder(
             _unique_identifier(tree, "_sb_float"), "decode_float", protected,
-            encoding_rounds, runtime_alias, "float",
+            encoding_rounds, runtime_alias, "float", strong_xor,
         )
         tree = encoder.visit(tree)
         runtime_used = runtime_used or (encoder.used and runtime_alias is not None)
         if encoder.used and runtime_alias is None:
             helper = encoder.helper
-            helpers.append(
-                f"def {helper}(data, keys, _bytes=bytes):\n"
-                "    for key in reversed(keys):\n"
-                "        data = _bytes((item ^ key for item in data))\n"
-                "    return float.fromhex(data.decode('ascii'))\n"
-            )
+            if not inline_cache_imported:
+                helpers.append(f"import functools as {inline_cache_alias}")
+                inline_cache_imported = True
+            if strong_xor:
+                if not inline_hash_imported:
+                    helpers.append(f"import hashlib as {inline_hash_alias}")
+                    inline_hash_imported = True
+                helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "float"))
+            else:
+                helpers.append(_legacy_literal_helper_source(helper, inline_cache_alias, "float"))
 
     if helpers or runtime_used or aliases:
         _insert_preamble(tree, helpers, runtime_alias if runtime_used else None, aliases)
