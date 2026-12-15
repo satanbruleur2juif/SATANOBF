@@ -88,33 +88,24 @@ def test_build_runtime_all_builds_every_native_runtime(tmp_path: Path, monkeypat
     monkeypatch.setattr(cli, "_copy_runtime_helper", lambda output: called.append("helper"))
     monkeypatch.setattr(cli, "build_native_runtime", lambda output: called.append("native") or tmp_path / "native.pyd")
     monkeypatch.setattr(cli, "build_vm_runtime", lambda output: called.append("vm") or tmp_path / "vm.pyd")
-    monkeypatch.setattr(cli, "build_vm2_runtime", lambda output: called.append("vm2") or tmp_path / "vm2.pyd")
 
     assert cli.main(["build-runtime", "--kind", "all", "-o", str(tmp_path)]) == 0
-    assert called == ["helper", "native", "vm", "vm2"]
+    assert called == ["helper", "native", "vm"]
 
 
 
-def test_check_vm2_reports_unsupported_files(tmp_path: Path, capsys):
-    project = tmp_path / "project"
-    project.mkdir()
-    (project / "supported.py").write_text("VALUE = 42\n", encoding="utf-8")
-    (project / "unsupported.py").write_text(
-        "try:\n    VALUE = 1\nfinally:\n    VALUE = 2\n",
-        encoding="utf-8",
-    )
-
-    assert main(["check", str(project), "--runtime", "vm2"]) == 1
-    captured = capsys.readouterr()
-    assert "try/finally" in captured.err
-    assert f"ERROR [{project / 'supported.py'}]" not in captured.err
+def test_check_validates_python_syntax_without_runtime_selector(tmp_path: Path):
+    source = tmp_path / "valid.py"
+    source.write_text("VALUE = 42\\n", encoding="utf-8")
+    assert main(["check", str(source)]) == 0
 
 
-def test_check_vm2_accepts_supported_file(tmp_path: Path):
-    source = tmp_path / "supported.py"
-    source.write_text("def add(left, right):\n    return left + right\nRESULT = add(20, 22)\n", encoding="utf-8")
-    assert main(["check", str(source), "--runtime", "vm2"]) == 0
+def test_cli_no_longer_offers_vm2_runtime():
+    import pytest
 
+    with pytest.raises(SystemExit) as exc:
+        main(["obfuscate", "input.py", "--runtime", "vm2"])
+    assert exc.value.code == 2
 
 
 def test_cli_build_report_contains_transform_summary(tmp_path: Path):
