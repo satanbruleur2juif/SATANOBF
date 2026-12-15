@@ -225,6 +225,24 @@ def test_custom_base512_round_trip_uses_512_private_use_symbols():
         assert _base512_decode(_base512_encode(sample), length) == sample
 
 
+
+def test_xor_keystream_is_bound_to_nonce_and_total_payload_length():
+    from satanobf.vm import _keystream
+
+    seed = bytes(range(32))
+    nonce = bytes(range(16))
+    other_nonce = bytes(reversed(range(16)))
+
+    short_stream = _keystream(seed, nonce, 32)
+    long_stream = _keystream(seed, nonce, 64)
+    changed_nonce_stream = _keystream(seed, other_nonce, 64)
+
+    assert len(short_stream) == 32
+    assert len(long_stream) == 64
+    assert long_stream[:32] != short_stream
+    assert changed_nonce_stream != long_stream
+
+
 def test_vm_loader_runs_xor_payload_with_base512_bootstrap(tmp_path: Path):
     namespace, script, extension, payload = _run_loader(
         tmp_path,
@@ -232,6 +250,7 @@ def test_vm_loader_runs_xor_payload_with_base512_bootstrap(tmp_path: Path):
         xor_enabled=True,
     )
     assert payload.xor_enabled is True
+    assert payload.blob.startswith(b"SOBFXOR2")
     assert namespace["answer"]() == 42
     assert namespace["MESSAGE"] == "native xor payload works"
     loader = script.read_text(encoding="utf-8")
