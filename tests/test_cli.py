@@ -227,3 +227,15 @@ def test_failed_rust_compile_preserves_previous_executable(tmp_path: Path, monke
     assert existing.read_bytes() == b"previous build"
     assert not list(output.glob(".*.satanobf-tmp*"))
     assert "intentional compiler failure" in capsys.readouterr().err
+
+
+def test_encryption_password_option_requires_runtime_secret(tmp_path: Path, monkeypatch, capsys):
+    source = tmp_path / "secret.py"
+    source.write_text("VALUE = 42\n", encoding="utf-8")
+    monkeypatch.delenv("SATANOBF_TEST_SECRET", raising=False)
+    assert main([
+        "obfuscate", str(source), "--runtime", "vm",
+        "--encryption-password-env", "SATANOBF_TEST_SECRET",
+        "-o", str(tmp_path / "dist"),
+    ]) == 2
+    assert "missing or empty" in capsys.readouterr().err
