@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Added CPython 3.15 to package classifiers, Windows native-runtime builds, Rust transpiler tests, and versioned release assets.
+
+### Changed
+- Raised the optional Cython minimum to 3.3.0 so Cython-based native module builds use the release line adapted for Python 3.15.
+
+### Added
+- Added a conservative Python-to-Rust AST transpiler for a statically typed scalar subset.
+- Added --to-rust to emit Rust source and --compile to invoke rustc for a native host executable (a Windows .exe when built on Windows).
+- Added Rust source/executable verification and build-report support.
+- Added Argon2id-derived AES-256-GCM encryption for VM and SVM2 payloads through --encryption-password-env; the derived payload key is no longer embedded in the generated loader.
+- Added optional argon2-cffi dependency to the protect extra for password-derived encryption.
+
 ## [2.1.0] - 2026-12-14
 
 ### Added

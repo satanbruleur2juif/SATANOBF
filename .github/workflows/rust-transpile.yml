@@ -1,0 +1,39 @@
+name: Rust transpiler tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "v2.1.0-dev"]
+    paths:
+      - "src/satanobf/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - ".github/workflows/rust-transpile.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  rust-executable:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout exact SHA-256 commit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          git init --object-format=sha256
+          git remote add origin "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$env:GITHUB_SHA"
+          if ($LASTEXITCODE -ne 0) { throw "Git fetch failed" }
+          git checkout -B tested FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw "Git checkout failed" }
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.15"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+      - name: Install SATANOBF and test dependencies
+        run: python -m pip install ".[dev]"
+      - name: Run tests including a real Windows executable build
+        run: python -m pytest

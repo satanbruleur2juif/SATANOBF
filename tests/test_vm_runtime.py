@@ -320,3 +320,36 @@ def test_vm_loader_checks_ed25519_runtime_signature(tmp_path: Path):
         exec(compile(invalid_loader, str(script), "exec"), {
             "__name__": "__main__", "__file__": str(script),
         })
+
+
+def test_vm_loader_uses_argon2id_password_without_embedding_secret(tmp_path: Path, monkeypatch):
+    secret = "a-long-test-secret-for-satanobf"
+    monkeypatch.setenv("SATANOBF_TEST_SECRET", secret)
+    payload = create_vm_payload(
+        "VALUE = 40 + 2\n", "sample.py",
+        encryption_password=secret.encode("utf-8"),
+    )
+    assert payload.password_based is True
+    assert payload.key is None
+    extension = build_vm_runtime(tmp_path)
+    loader = render_vm_loader(
+        payload, extension.name, hashlib.sha256(extension.read_bytes()).hexdigest(),
+        encryption_password_env="SATANOBF_TEST_SECRET",
+    )
+    assert secret not in loader
+    script = tmp_path / "password_protected.py"
+    script.write_text(loader, encoding="utf-8")
+    namespace = {"__name__": "__main__", "__file__": str(script)}
+    exec(compile(loader, str(script), "exec"), namespace)
+    assert namespace["VALUE"] == 42
+
+    monkeypatch.setenv("SATANOBF_TEST_SECRET", "wrong-secret")
+    with pytest.raises(Exception):
+        exec(compile(loader, str(script), "exec"), {
+            "__name__": "__main__", "__file__": str(script),
+        })
+
+
+def test_vm_password_encryption_rejects_empty_secret():
+    with pytest.raises(ValueError, match="cannot be empty"):
+        create_vm_payload("VALUE = 1", "sample.py", encryption_password=b"")

@@ -160,3 +160,82 @@ def test_cli_verify_creates_runtime_helper_for_bytes_and_floats(tmp_path: Path):
     ]) == 0
     assert (output / "input.py").is_file()
     assert (output / "satanobf_runtime.py").is_file()
+
+
+def test_cli_to_rust_generates_source(tmp_path: Path):
+    source = tmp_path / "hello.py"
+    source.write_text('print("hello")\n', encoding="utf-8")
+    output = tmp_path / "dist"
+    assert main(["obfuscate", str(source), "--to-rust", "-o", str(output)]) == 0
+    generated = output / "hello.rs"
+    assert generated.is_file()
+    assert "fn main()" in generated.read_text(encoding="utf-8")
+
+
+def test_cli_compile_requires_to_rust(tmp_path: Path):
+    source = tmp_path / "hello.py"
+    source.write_text("print(1)\n", encoding="utf-8")
+    assert main(["obfuscate", str(source), "--compile", "-o", str(tmp_path / "dist")]) == 2
+
+
+def test_cli_rust_compile_uses_selected_compiler(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    import satanobf.cli as cli
+
+    source = tmp_path / "hello.py"
+    source.write_text("print(42)\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    output = Path("relative-dist")
+
+    def fake_run(command, **kwargs):
+        assert Path(command[-3]).is_absolute()
+        assert Path(command[-1]).is_absolute()
+        Path(command[-1]).write_bytes(b"MZfake executable")
+        assert Path(kwargs["cwd"]).is_absolute()
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    assert cli.main([
+        "obfuscate", str(source), "--to-rust", "--compile",
+        "--rustc", "fake-rustc", "-o", str(output), "--verify",
+    ]) == 0
+    assert (tmp_path / output / "hello.rs").is_file()
+    expected = tmp_path / output / ("hello.exe" if cli.os.name == "nt" else "hello")
+    assert expected.is_file()
+
+
+def test_failed_rust_compile_preserves_previous_executable(tmp_path: Path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    import satanobf.cli as cli
+
+    source = tmp_path / "hello.py"
+    source.write_text("print(42)\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    output = Path("relative-dist")
+    output.mkdir()
+    existing = output / ("hello.exe" if cli.os.name == "nt" else "hello")
+    existing.write_bytes(b"previous build")
+
+    def failed_run(command, **kwargs):
+        return SimpleNamespace(returncode=1, stdout="", stderr="intentional compiler failure")
+
+    monkeypatch.setattr(cli.subprocess, "run", failed_run)
+    assert cli.main([
+        "obfuscate", str(source), "--to-rust", "--compile",
+        "--rustc", "fake-rustc", "-o", str(output),
+    ]) == 2
+    assert existing.read_bytes() == b"previous build"
+    assert not list(output.glob(".*.satanobf-tmp*"))
+    assert "intentional compiler failure" in capsys.readouterr().err
+
+
+def test_encryption_password_option_requires_runtime_secret(tmp_path: Path, monkeypatch, capsys):
+    source = tmp_path / "secret.py"
+    source.write_text("VALUE = 42\n", encoding="utf-8")
+    monkeypatch.delenv("SATANOBF_TEST_SECRET", raising=False)
+    assert main([
+        "obfuscate", str(source), "--runtime", "vm",
+        "--encryption-password-env", "SATANOBF_TEST_SECRET",
+        "-o", str(tmp_path / "dist"),
+    ]) == 2
+    assert "missing or empty" in capsys.readouterr().err

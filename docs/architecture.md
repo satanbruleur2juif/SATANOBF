@@ -118,3 +118,24 @@ generated code.
 The optional `--report` flag writes a JSON summary containing effective
 transformation options, file sizes, renaming counts, warnings, runtime
 artifact paths and verification status.
+
+
+## Python-to-Rust backend
+
+The optional `--to-rust` route parses one Python source file and emits ordinary Rust from a conservative AST subset. It requires explicit scalar annotations on function parameters, generates Rust `main`, and rejects unsupported syntax rather than copying Python into a launcher. `--compile` invokes the external `rustc` compiler with the selected optimization level. The output targets the build host; a Windows `.exe` is produced when compiling on Windows.
+
+Supported types are `i64`, `f64`, `bool`, and `String`. The current subset includes simple assignments, typed functions, scalar expressions, `if`, `while`, `range` loops with step one, formatted strings, `print`, and returns. Imports, classes, collections, exceptions, asynchronous constructs, dynamic calls, and general Python object semantics are rejected. Python integers are limited to signed 64-bit values. Overflow and floating-point edge cases may differ from CPython.
+
+This backend is independent of VM encryption. AES-256-GCM protects VM payloads, while Rust compilation emits machine code. A native executable is not an encrypted source container and is still subject to reverse engineering.
+
+
+## Password-derived payload encryption
+
+VM and SVM2 can derive their AES-256-GCM payload key from a runtime environment-variable secret using Argon2id (time cost 3, 64 MiB memory, parallelism 1, 16-byte random salt, 32-byte output). This mode does not embed the derived key in the generated loader. A unique salt and nonce are used for each encrypted payload. The loader reads the environment variable, derives the key, authenticates the payload, and decrypts it in memory. The environment variable must be set both during the build and when the loader runs. The argon2-cffi and cryptography packages are required on the machine running the loader.
+
+In the default mode, a random AES-256-GCM key is obfuscated in the loader for automatic startup. This is not equivalent to keeping the key secret from a local analyst. In either mode, decrypted code and derived keys exist in process memory at runtime. XOR mode remains a compatibility obfuscation option and is not secure encryption. Ed25519 runtime signatures provide publisher authenticity, while SHA-256 pins the native runtime contents; neither replaces AES-GCM confidentiality.
+
+
+## CPython compatibility
+
+SATANOBF targets CPython 3.9 through 3.15. Windows CI runs the unit suite and builds the native literal-decoder, legacy VM, and SVM2 extensions for each listed CPython minor version. A compiled extension is tied to its CPython ABI, operating system, and architecture, so distribute the matching runtime build for the target interpreter. Python 3.15 support uses Cython 3.3 or newer for Cython-based native module builds.

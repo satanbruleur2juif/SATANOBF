@@ -2,6 +2,8 @@
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
 
+Supported interpreters: CPython 3.9 through 3.15. Native `.pyd` runtimes are built for each CPython ABI; a runtime compiled for one Python minor version is not interchangeable with another.
+
 ## Install
 
 Stable release:
@@ -51,7 +53,7 @@ satanobf obfuscate .\main.py --level 5 --rename-private --runtime vm --xor --pac
 Expected output:
 
 - `dist\main.py` — Python bootstrap with a custom Base512 private-use-symbol payload.
-- `dist\_satanobf_vm.cp314-win_amd64.pyd` — native runtime for the active Python 3.14 x64 installation (the exact filename varies).
+- `dist\_satanobf_vm.cp315-win_amd64.pyd` — example native runtime for CPython 3.15 x64 on Windows (the exact filename varies).
 
 
 AES-256-GCM encrypts the marshalled Python code object. The loader contains the ciphertext in the custom Base512 private-use-symbol representation; the decryption key is stored as masked bytes and decoded through short generated names such as v1 and v2. Zlib compression is applied before encryption when the zlib pack mode is selected.
@@ -179,6 +181,42 @@ satanobf obfuscate .\main.py --level 5 --rename-private --license-public-key .\s
 Place the signed SATANOBF.license beside the generated .py loader. The protected program requires cryptography at runtime. You can verify a license on the current machine with satanobf license verify --public-key .\satanobf-ed25519-public.pem --license-file .\SATANOBF.license.
 
 Licenses may be floating (omit --machine-id) and may have no expiry (omit --expires). The feature list is signed metadata for your application to inspect; SATANOBF does not automatically implement feature gating in your program.
+
+## Encryption and key protection
+
+The VM and SVM2 backends use AES-256-GCM authenticated encryption by default. Each payload receives fresh random key material and a fresh nonce. In the default mode, the generated loader contains an obfuscated copy of the key so it can start without asking for a secret. This is concealment, not a guarantee that a determined local analyst cannot recover the key.
+
+For deployments where the key must not be stored in the loader, use an environment variable and Argon2id:
+
+~~~powershell
+$env:SATANOBF_SECRET = Read-Host "Build/runtime secret"
+satanobf obfuscate .\main.py --runtime vm2 --encryption-password-env SATANOBF_SECRET -o .\dist
+python .\dist\main.py
+~~~
+
+Keep that environment variable set when launching the generated loader. Use a high-entropy secret and install the optional protection dependencies on both the build machine and runtime machine (python -m pip install "satanobf[protect]" on the build machine; python -m pip install cryptography argon2-cffi on a machine that only runs the loader). Argon2id uses time cost 3, 64 MiB memory, one lane, a random 16-byte salt, and derives a 256-bit AES key. The secret itself is not written into the loader. The derived key necessarily exists in process memory while the program runs.
+
+The --encryption-password-env option supports --runtime vm and --runtime vm2; it cannot be combined with --xor. XOR is a compatibility obfuscation layer, not secure encryption. Ed25519 runtime signatures authenticate the runtime publisher and SHA-256 checks its exact contents; signatures provide authenticity/integrity, not payload confidentiality. Password-protected Ed25519 private-key files can be unlocked with --runtime-signing-password-env.
+
+## Python-to-Rust native executable
+
+The optional Rust backend translates one Python file from a deliberately limited, statically typed subset into ordinary Rust source. It does not embed CPython or bundle a Python interpreter. A stable Rust toolchain with `rustc` available on PATH is required.
+
+Generate Rust source:
+
+~~~powershell
+satanobf obfuscate .\\main.py --to-rust -o .\\dist
+~~~
+
+Generate Rust source and compile it to a Windows executable:
+
+~~~powershell
+satanobf obfuscate .\\main.py --to-rust --compile --rust-optimize 3 --verify -o .\\dist
+~~~
+
+On Windows, the output is `dist\\main.rs` and `dist\\main.exe`. You may pass `--rustc` to select a compiler. Supported constructs include typed functions (parameters need annotations), scalar values (`int`, `float`, `bool`, `str`), arithmetic, comparisons, boolean conditions, `if`, `while`, `for ... in range(...)` with step one, `print`, f-strings, and simple returns. Imports, classes, collections, exceptions, async code, dynamic Python behavior, and untyped function parameters are rejected with a source location. Python integers are limited to signed 64-bit values. Review and test the generated executable.
+
+The Rust backend is separate from VM encryption. AES-256-GCM protects VM/VM2 payloads; a native Rust executable is compiled machine code, not an encrypted Python payload. Distributed executables can still be reverse-engineered.
 
 ## Cython native module compilation
 

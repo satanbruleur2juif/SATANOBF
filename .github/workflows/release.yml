@@ -44,12 +44,12 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             ASSET_COUNT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
-            if [[ "$ASSET_COUNT" -ge 18 ]]; then
+            if [[ "$ASSET_COUNT" -ge 21 ]]; then
               echo "should_release=false" >> "$GITHUB_OUTPUT"
-              echo "Release $TAG already has all 18 expected Windows runtime assets."
+              echo "Release $TAG already has all 21 expected Windows runtime assets."
             else
               echo "should_release=true" >> "$GITHUB_OUTPUT"
-              echo "Release $TAG is incomplete ($ASSET_COUNT/18 assets); rebuilding and completing it."
+              echo "Release $TAG is incomplete ($ASSET_COUNT/21 assets); rebuilding and completing it."
             fi
           else
             echo "should_release=true" >> "$GITHUB_OUTPUT"
@@ -63,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - name: Checkout exact SHA-256 commit
         shell: pwsh
@@ -142,8 +142,8 @@ jobs:
           gh release upload "$TAG" release-files/*.pyd \
             --repo "$GITHUB_REPOSITORY" --clobber
           ASSET_COUNT="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
-          if [[ "$ASSET_COUNT" -lt 18 ]]; then
-            echo "Expected 18 Windows runtime assets, found $ASSET_COUNT."
+          if [[ "$ASSET_COUNT" -lt 21 ]]; then
+            echo "Expected 21 Windows runtime assets, found $ASSET_COUNT."
             exit 1
           fi
           echo "Release $TAG now contains $ASSET_COUNT Windows runtime assets."

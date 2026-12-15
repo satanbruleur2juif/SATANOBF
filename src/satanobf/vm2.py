@@ -17,6 +17,7 @@ from .vm import _base512_encode
 from .version import SVM2_FORMAT_VERSION
 
 MAGIC = b"SOBF2VM!"
+PASSWORD_MAGIC = b"SOBF2PW1"
 MAX_SOURCE_SIZE = 8 * 1024 * 1024
 MAX_COMPRESSED_SIZE = 16 * 1024 * 1024
 
@@ -602,6 +603,8 @@ def render_vm2_loader(
     *,
     runtime_public_key: Optional[bytes] = None,
     runtime_signature: Optional[bytes] = None,
+    encryption_password: Optional[bytes] = None,
+    encryption_password_env: Optional[str] = None,
 ) -> str:
     """Render a Base512 loader with an AES-GCM protected SVM2 payload."""
     relative = runtime_relative_path.replace("\\", "/")
@@ -612,6 +615,11 @@ def render_vm2_loader(
         raise ValueError("Runtime digest must be a 64-character lowercase hex digest")
     if not payload.startswith(MAGIC):
         raise ValueError("Invalid SVM2 payload header")
+    if encryption_password is not None:
+        if not encryption_password or not encryption_password_env or not encryption_password_env.isidentifier():
+            raise ValueError("Password-derived SVM2 loaders require a non-empty password and a valid environment variable name")
+    elif encryption_password_env is not None:
+        raise ValueError("An encryption password environment variable was supplied without a password")
     if (runtime_public_key is None) != (runtime_signature is None):
         raise ValueError("Runtime signature requires both a public key and a signature")
     if runtime_public_key is not None and (
@@ -633,13 +641,56 @@ def render_vm2_loader(
             "Install it with: python -m pip install 'satanobf[protect]'"
         ) from exc
 
-    key = secrets.token_bytes(32)
-    nonce = secrets.token_bytes(12)
-    encrypted_blob = MAGIC + nonce + AESGCM(key).encrypt(nonce, payload[len(MAGIC):], MAGIC)
+    key_text = None
+    mask = None
+    if encryption_password is not None:
+        try:
+            from argon2.low_level import Type, hash_secret_raw
+        except ImportError as exc:
+            raise RuntimeError(
+                "Password-derived SVM2 encryption requires argon2-cffi. "
+                "Install it with: python -m pip install 'satanobf[protect]'"
+            ) from exc
+        salt = secrets.token_bytes(16)
+        aad = PASSWORD_MAGIC + salt
+        key = hash_secret_raw(
+            secret=encryption_password,
+            salt=salt,
+            time_cost=3,
+            memory_cost=65536,
+            parallelism=1,
+            hash_len=32,
+            type=Type.ID,
+        )
+        nonce = secrets.token_bytes(12)
+        encrypted_blob = PASSWORD_MAGIC + salt + nonce + AESGCM(key).encrypt(
+            nonce, payload[len(MAGIC):], aad
+        )
+        decryption_lines = [
+            f"if _b[:8] != {PASSWORD_MAGIC!r}: raise ValueError('Invalid password-protected SVM2 payload')",
+            f"_secret = __import__('os').environ.get({encryption_password_env!r})",
+            "if not _secret: raise RuntimeError('Required decryption secret is missing')",
+            "_argon = __import__('argon2.low_level', fromlist=('hash_secret_raw', 'Type'))",
+            "_key = getattr(_argon, 'hash_secret_raw')(_secret.encode('utf-8'), _b[8:24], time_cost=3, memory_cost=65536, parallelism=1, hash_len=32, type=getattr(_argon, 'Type').ID)",
+            "_g = __import__('cryptography.hazmat.primitives.ciphers.aead', fromlist=('AESGCM',))",
+            "_a0 = getattr(_g, 'AESGCM')(_key)",
+            f"_b = {MAGIC!r} + _a0.decrypt(_b[24:36], _b[36:], _b[:24])",
+        ]
+    else:
+        key = secrets.token_bytes(32)
+        nonce = secrets.token_bytes(12)
+        encrypted_blob = MAGIC + nonce + AESGCM(key).encrypt(nonce, payload[len(MAGIC):], MAGIC)
+        mask = secrets.randbelow(255) + 1
+        hidden_key = bytes(value ^ mask for value in key)
+        key_text = _base512_encode(hidden_key)
+        decryption_lines = [
+            f"_k = _d({key_text!r}, 32)",
+            f"_k = bytes((_x ^ {mask} for _x in _k))",
+            "_g = __import__('cryptography.hazmat.primitives.ciphers.aead', fromlist=('AESGCM',))",
+            "_a0 = getattr(_g, 'AESGCM')(_k)",
+            "_b = _b[:8] + _a0.decrypt(_b[8:20], _b[20:], _b[:8])",
+        ]
     payload_text = _base512_encode(encrypted_blob)
-    mask = secrets.randbelow(255) + 1
-    hidden_key = bytes(value ^ mask for value in key)
-    key_text = _base512_encode(hidden_key)
     lines = [
         "import hashlib as _h",
         "import importlib.util as _u",
@@ -681,11 +732,7 @@ def render_vm2_loader(
         "        _s.modules.pop('_satanobf_vm2', None)",
         "        raise",
         f"    _m.__satanobf_runtime_sha256__ = {runtime_sha256!r}",
-        f"_k = _d({key_text!r}, 32)",
-        f"_k = bytes((_x ^ {mask} for _x in _k))",
-        "_g = __import__('cryptography.hazmat.primitives.ciphers.aead', fromlist=('AESGCM',))",
-        "_a0 = getattr(_g, 'AESGCM')(_k)",
-        "_b = _b[:8] + _a0.decrypt(_b[8:20], _b[20:], _b[:8])",
+        *decryption_lines,
         "_m.run(_b, globals())",
     ]
     return "\n".join(lines) + "\n"
