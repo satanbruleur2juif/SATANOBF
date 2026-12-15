@@ -184,10 +184,14 @@ def test_cli_rust_compile_uses_selected_compiler(tmp_path: Path, monkeypatch):
 
     source = tmp_path / "hello.py"
     source.write_text("print(42)\n", encoding="utf-8")
-    output = tmp_path / "dist"
+    monkeypatch.chdir(tmp_path)
+    output = Path("relative-dist")
 
     def fake_run(command, **kwargs):
+        assert Path(command[-3]).is_absolute()
+        assert Path(command[-1]).is_absolute()
         Path(command[-1]).write_bytes(b"MZfake executable")
+        assert Path(kwargs["cwd"]).is_absolute()
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
@@ -195,6 +199,31 @@ def test_cli_rust_compile_uses_selected_compiler(tmp_path: Path, monkeypatch):
         "obfuscate", str(source), "--to-rust", "--compile",
         "--rustc", "fake-rustc", "-o", str(output), "--verify",
     ]) == 0
-    assert (output / "hello.rs").is_file()
-    expected = output / ("hello.exe" if cli.os.name == "nt" else "hello")
+    assert (tmp_path / output / "hello.rs").is_file()
+    expected = tmp_path / output / ("hello.exe" if cli.os.name == "nt" else "hello")
     assert expected.is_file()
+
+
+def test_failed_rust_compile_preserves_previous_executable(tmp_path: Path, monkeypatch, capsys):
+    from types import SimpleNamespace
+    import satanobf.cli as cli
+
+    source = tmp_path / "hello.py"
+    source.write_text("print(42)\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    output = Path("relative-dist")
+    output.mkdir()
+    existing = output / ("hello.exe" if cli.os.name == "nt" else "hello")
+    existing.write_bytes(b"previous build")
+
+    def failed_run(command, **kwargs):
+        return SimpleNamespace(returncode=1, stdout="", stderr="intentional compiler failure")
+
+    monkeypatch.setattr(cli.subprocess, "run", failed_run)
+    assert cli.main([
+        "obfuscate", str(source), "--to-rust", "--compile",
+        "--rustc", "fake-rustc", "-o", str(output),
+    ]) == 2
+    assert existing.read_bytes() == b"previous build"
+    assert not list(output.glob(".*.satanobf-tmp*"))
+    assert "intentional compiler failure" in capsys.readouterr().err
