@@ -47,10 +47,20 @@ def test_rejects_syntax_outside_subset(source):
 
 @pytest.mark.skipif(shutil.which("rustc") is None, reason="Rust compiler is not installed")
 def test_generated_rust_compiles_and_runs(tmp_path: Path):
-    source = "answer = 40 + 2\nprint(answer)\n"
+    source = '''
+def add(left: int, right: int) -> int:
+    result = left + right
+    return result
+
+name = "world"
+for index in range(2):
+    print(f"hello {name} {add(index, 1)}")
+if add(40, 2) == 42:
+    print("done")
+'''
     rust_file = tmp_path / "main.rs"
     exe = tmp_path / ("main.exe" if __import__("os").name == "nt" else "main")
     rust_file.write_text(transpile_python_to_rust(source), encoding="utf-8")
     subprocess.run(["rustc", "--edition=2021", "-C", "opt-level=1", str(rust_file), "-o", str(exe)], check=True)
     result = subprocess.run([str(exe)], capture_output=True, text=True, check=True)
-    assert result.stdout == "42\n"
+    assert result.stdout == "hello world 1\nhello world 2\ndone\n"
