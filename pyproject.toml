@@ -43,7 +43,7 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-satanobf = ["py.typed", "runtime.py", "native_runtime.c", "vm_runtime.c", "vm2.py", "vm2_runtime.c"]
+satanobf = ["py.typed", "runtime.py", "native_runtime.c", "vm_runtime.c"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
