@@ -490,7 +490,7 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                 xor_enabled=args.xor,
                 encryption_password=encryption_password,
             )
-(parents=True, exist_ok=True)
+            destination.parent.mkdir(parents=True, exist_ok=True)
             vm_runtime_file = build_vm_runtime(output_root)
             runtime_artifacts.append(vm_runtime_file)
             runtime_sha256 = hashlib.sha256(vm_runtime_file.read_bytes()).hexdigest()
