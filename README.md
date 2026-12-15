@@ -180,6 +180,26 @@ Place the signed SATANOBF.license beside the generated .py loader. The protected
 
 Licenses may be floating (omit --machine-id) and may have no expiry (omit --expires). The feature list is signed metadata for your application to inspect; SATANOBF does not automatically implement feature gating in your program.
 
+## Python-to-Rust native executable
+
+The optional Rust backend translates one Python file from a deliberately limited, statically typed subset into ordinary Rust source. It does not embed CPython or bundle a Python interpreter. A stable Rust toolchain with `rustc` available on PATH is required.
+
+Generate Rust source:
+
+~~~powershell
+satanobf obfuscate .\\main.py --to-rust -o .\\dist
+~~~
+
+Generate Rust source and compile it to a Windows executable:
+
+~~~powershell
+satanobf obfuscate .\\main.py --to-rust --compile --rust-optimize 3 --verify -o .\\dist
+~~~
+
+On Windows, the output is `dist\\main.rs` and `dist\\main.exe`. You may pass `--rustc` to select a compiler. Supported constructs include typed functions (parameters need annotations), scalar values (`int`, `float`, `bool`, `str`), arithmetic, comparisons, boolean conditions, `if`, `while`, `for ... in range(...)` with step one, `print`, f-strings, and simple returns. Imports, classes, collections, exceptions, async code, dynamic Python behavior, and untyped function parameters are rejected with a source location. Python integers are limited to signed 64-bit values. Review and test the generated executable.
+
+The Rust backend is separate from VM encryption. AES-256-GCM protects VM/VM2 payloads; a native Rust executable is compiled machine code, not an encrypted Python payload. Distributed executables can still be reverse-engineered.
+
 ## Cython native module compilation
 
 Install the optional native compiler dependency and use a C/C++ toolchain:

@@ -118,3 +118,12 @@ generated code.
 The optional `--report` flag writes a JSON summary containing effective
 transformation options, file sizes, renaming counts, warnings, runtime
 artifact paths and verification status.
+
+
+## Python-to-Rust backend
+
+The optional `--to-rust` route parses one Python source file and emits ordinary Rust from a conservative AST subset. It requires explicit scalar annotations on function parameters, generates Rust `main`, and rejects unsupported syntax rather than copying Python into a launcher. `--compile` invokes the external `rustc` compiler with the selected optimization level. The output targets the build host; a Windows `.exe` is produced when compiling on Windows.
+
+Supported types are `i64`, `f64`, `bool`, and `String`. The current subset includes simple assignments, typed functions, scalar expressions, `if`, `while`, `range` loops with step one, formatted strings, `print`, and returns. Imports, classes, collections, exceptions, asynchronous constructs, dynamic calls, and general Python object semantics are rejected. Python integers are limited to signed 64-bit values. Overflow and floating-point edge cases may differ from CPython.
+
+This backend is independent of VM encryption. AES-256-GCM protects VM payloads, while Rust compilation emits machine code. A native executable is not an encrypted source container and is still subject to reverse engineering.

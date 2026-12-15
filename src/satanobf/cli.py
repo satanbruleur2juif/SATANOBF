@@ -7,6 +7,7 @@ import json
 import os
 import py_compile
 import shutil
+import subprocess
 import sys
 import tempfile
 import tokenize
@@ -20,6 +21,7 @@ from .native import build_native_runtime, build_vm_runtime, build_vm2_runtime
 from .vm import create_vm_payload, render_vm_loader
 from .vm2 import VM2CompileError, compile_source as compile_vm2_source, create_vm2_payload, render_vm2_loader
 from .cython_backend import build_cython_module, protect_with_themida, render_cython_loader
+from .rust_backend import RustTranspileError, transpile_python_to_rust
 from .licensing import (
     generate_keypair, get_machine_id, issue_license, load_public_key,
     sign_runtime_hash, verify_license,
@@ -82,6 +84,10 @@ def _build_parser() -> argparse.ArgumentParser:
         command_parser.add_argument("--cython-optimize", type=int, choices=range(4), default=3, help="C compiler optimization level 0-3 for --compile-cython.")
         command_parser.add_argument("--themida-exe", type=Path, help="Optional Windows Themida.exe path (requires --compile-cython and --themida-project).")
         command_parser.add_argument("--themida-project", type=Path, help="Themida project file (.tmd/.tm) configured for the generated .pyd.")
+        command_parser.add_argument("--to-rust", action="store_true", help="Translate the supported Python subset into Rust source.")
+        command_parser.add_argument("--compile", action="store_true", help="Compile generated Rust source with rustc into a native executable.")
+        command_parser.add_argument("--rustc", type=Path, help="Optional path to rustc.")
+        command_parser.add_argument("--rust-optimize", type=int, choices=range(4), default=3, help="Rust optimization level 0-3 (default: 3).")
 
     obf = subs.add_parser("obfuscate", help="Obfuscate a .py file or a project directory.")
     obf.add_argument("input", type=Path, help="Input Python file or project directory.")
@@ -329,7 +335,91 @@ def _project_output_path(input_root: Path, output_root: Path, relative: str) -> 
     return output_root / path
 
 
+
+def _run_rust(args: argparse.Namespace) -> int:
+    if not args.input.is_file() or args.input.suffix.lower() != ".py":
+        raise SatanObfError("--to-rust currently accepts one .py file, not a project directory.")
+    incompatible = (
+        args.runtime != "python" or args.xor or args.pyc or args.compile_cython
+        or args.themida_exe or args.themida_project or args.license_public_key
+        or args.runtime_signing_key or args.runtime_signing_password_env or args.copy_data
+    )
+    if incompatible:
+        raise SatanObfError("--to-rust is a separate backend; remove VM, Cython, license, Themida, .pyc, and project-only options.")
+    if args.output.suffix.lower() == ".exe" and os.name != "nt":
+        raise SatanObfError("A Windows .exe must be built on Windows; rustc normally targets the host OS.")
+    try:
+        with tokenize.open(str(args.input)) as stream:
+            source = stream.read()
+        rust_source = transpile_python_to_rust(source, str(args.input))
+    except RustTranspileError as exc:
+        raise SatanObfError(str(exc)) from exc
+
+    requested = args.output
+    if requested.suffix.lower() == ".exe":
+        rust_path, executable, output_dir = requested.with_suffix(".rs"), requested, requested.parent
+    elif requested.suffix.lower() == ".rs":
+        rust_path, output_dir = requested, requested.parent
+        executable = requested.with_suffix(".exe" if os.name == "nt" else "")
+    else:
+        output_dir = requested
+        rust_path = output_dir / f"{args.input.stem}.rs"
+        executable = output_dir / f"{args.input.stem}{'.exe' if os.name == 'nt' else ''}"
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    rust_path.write_text(rust_source, encoding="utf-8")
+    print(f"Generated Rust source: {rust_path}")
+
+    compiled = False
+    if args.compile:
+        compiler = args.rustc or os.environ.get("RUSTC") or shutil.which("rustc")
+        if not compiler:
+            raise SatanObfError("rustc was not found. Install the stable Rust toolchain, then reopen the terminal.")
+        process = subprocess.run(
+            [str(compiler), "--edition=2021", "-C", f"opt-level={args.rust_optimize}",
+             str(rust_path), "-o", str(executable)],
+            cwd=str(output_dir), capture_output=True, text=True, check=False,
+        )
+        if process.returncode:
+            if process.stdout: print(process.stdout, file=sys.stderr)
+            if process.stderr: print(process.stderr, file=sys.stderr)
+            executable.unlink(missing_ok=True)
+            raise SatanObfError(f"rustc failed with exit code {process.returncode}.")
+        if not executable.is_file() or executable.stat().st_size == 0:
+            raise SatanObfError("rustc reported success but the executable is missing or empty.")
+        compiled = True
+        if os.name == "nt" and executable.read_bytes()[:2] != b"MZ":
+            raise SatanObfError("The generated file is not a valid Windows PE executable.")
+        print(f"Compiled native executable: {executable}")
+
+    if args.verify:
+        if not rust_path.is_file() or rust_path.stat().st_size == 0:
+            raise SatanObfError("Rust source verification failed.")
+        if compiled and (not executable.is_file() or executable.stat().st_size == 0):
+            raise SatanObfError("Executable verification failed.")
+        print("Rust build verification passed.")
+
+    if args.report is not None:
+        report = {
+            "tool": "SATANOBF", "version": __version__, "backend": "rust",
+            "input": str(args.input), "rust_source": str(rust_path),
+            "executable": str(executable) if compiled else None,
+            "compiled": compiled, "rust_optimize": args.rust_optimize if compiled else None,
+        }
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"Build report: {args.report}")
+    if compiled and os.name != "nt":
+        print("Note: this is a native executable for the current host OS, not a Windows .exe.")
+    print(f"SATANOBF {__version__} Rust backend finished.")
+    return 0
+
+
 def _run_obfuscate(args: argparse.Namespace) -> int:
+    if args.to_rust:
+        return _run_rust(args)
+    if args.compile:
+        raise SatanObfError("--compile requires --to-rust.")
     if not args.input.exists():
         raise SatanObfError(f"Input does not exist: {args.input}")
     selected = _selected_options(args)

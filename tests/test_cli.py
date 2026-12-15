@@ -160,3 +160,41 @@ def test_cli_verify_creates_runtime_helper_for_bytes_and_floats(tmp_path: Path):
     ]) == 0
     assert (output / "input.py").is_file()
     assert (output / "satanobf_runtime.py").is_file()
+
+
+def test_cli_to_rust_generates_source(tmp_path: Path):
+    source = tmp_path / "hello.py"
+    source.write_text('print("hello")\n', encoding="utf-8")
+    output = tmp_path / "dist"
+    assert main(["obfuscate", str(source), "--to-rust", "-o", str(output)]) == 0
+    generated = output / "hello.rs"
+    assert generated.is_file()
+    assert "fn main()" in generated.read_text(encoding="utf-8")
+
+
+def test_cli_compile_requires_to_rust(tmp_path: Path):
+    source = tmp_path / "hello.py"
+    source.write_text("print(1)\n", encoding="utf-8")
+    assert main(["obfuscate", str(source), "--compile", "-o", str(tmp_path / "dist")]) == 2
+
+
+def test_cli_rust_compile_uses_selected_compiler(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    import satanobf.cli as cli
+
+    source = tmp_path / "hello.py"
+    source.write_text("print(42)\n", encoding="utf-8")
+    output = tmp_path / "dist"
+
+    def fake_run(command, **kwargs):
+        Path(command[-1]).write_bytes(b"MZfake executable")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    assert cli.main([
+        "obfuscate", str(source), "--to-rust", "--compile",
+        "--rustc", Path("fake-rustc"), "-o", str(output), "--verify",
+    ]) == 0
+    assert (output / "hello.rs").is_file()
+    expected = output / ("hello.exe" if cli.os.name == "nt" else "hello")
+    assert expected.is_file()
