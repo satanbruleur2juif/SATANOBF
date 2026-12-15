@@ -17,9 +17,8 @@ from typing import Optional, Sequence
 from . import __version__
 from .core import ObfuscationOptions, obfuscate_file, obfuscate_project, obfuscate_source, write_mapping, copy_project_data
 from .exceptions import SatanObfError
-from .native import build_native_runtime, build_vm_runtime, build_vm2_runtime
+from .native import build_native_runtime, build_vm_runtime
 from .vm import create_vm_payload, render_vm_loader
-from .vm2 import VM2CompileError, compile_source as compile_vm2_source, create_vm2_payload, render_vm2_loader
 from .cython_backend import build_cython_module, protect_with_themida, render_cython_loader
 from .rust_backend import RustTranspileError, transpile_python_to_rust
 from .licensing import (
@@ -62,8 +61,8 @@ def _build_parser() -> argparse.ArgumentParser:
                                     help="Encode floating-point constants.")
         command_parser.add_argument("--control-flow", action="store_true",
                                     help="Invert conditional branches while preserving behavior.")
-        command_parser.add_argument("--runtime", choices=("python", "native", "vm", "vm2", "none"), default="python",
-                                    help="vm = legacy CPython bytecode launcher; vm2 = native SVM2 instruction interpreter (supported Python subset).")
+        command_parser.add_argument("--runtime", choices=("python", "native", "vm", "none"), default="python",
+                                    help="vm = native CPython bytecode launcher.")
         command_parser.add_argument("--pack", choices=("zlib", "none"), default="zlib",
                                     help="Compress VM payload before encoding it (default: zlib).")
         command_parser.add_argument("--xor", action="store_true",
@@ -78,7 +77,7 @@ def _build_parser() -> argparse.ArgumentParser:
                                     help="Sign the native VM runtime digest with an Ed25519 private key.")
         command_parser.add_argument("--runtime-signing-password-env",
                                     help="Environment variable holding the private-key password.")
-        command_parser.add_argument("--encryption-password-env", help="Derive the VM/VM2 AES-256-GCM key from this environment variable using Argon2id; set it again when running the loader.")
+        command_parser.add_argument("--encryption-password-env", help="Derive the VM AES-256-GCM key from this environment variable using Argon2id; set it again when running the loader.")
         command_parser.add_argument("--license-file-name", default="SATANOBF.license", help="License filename expected beside the protected script.")
         command_parser.add_argument("--license-product", default="SATANOBF protected script", help="Product identifier required in the signed license.")
         command_parser.add_argument("--compile-cython", action="store_true", help="Compile this single transformed module into a Cython native extension.")
@@ -109,13 +108,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     runtime = subs.add_parser("build-runtime", help="Compile the native runtime extension for this Python/platform.")
     runtime.add_argument("-o", "--output", type=Path, default=Path("dist"), help="Output directory (default: dist).")
-    runtime.add_argument("--kind", choices=("native", "vm", "vm2", "both", "all"), default="native",
-                         help="Build native decoder, legacy CPython VM, SVM2 interpreter, both legacy components, or all.")
+    runtime.add_argument("--kind", choices=("native", "vm", "both", "all"), default="native",
+                         help="Build the native decoder, VM runtime, both, or all.")
 
-    check = subs.add_parser("check", help="Check Python syntax or SVM2 compatibility without modifying files.")
+    check = subs.add_parser("check", help="Check Python syntax without modifying files.")
     check.add_argument("input", type=Path)
-    check.add_argument("--runtime", choices=("python", "vm2"), default="python",
-                       help="Target runtime to validate (default: python).")
     lic = subs.add_parser("license", help="Create and verify offline Ed25519 licenses.")
     lic_sub = lic.add_subparsers(dest="license_command", required=True)
     lic_sub.add_parser("machine-id", help="Print this machine's hashed activation identifier.")
@@ -153,14 +150,14 @@ def _selected_options(args: argparse.Namespace) -> ObfuscationOptions:
         builtins = False
     return ObfuscationOptions(
         rename_locals=not args.no_rename_locals,
-        encode_strings=(strings or args.strings) and args.runtime != "vm2",
-        encode_numbers=(numbers or args.numbers) and args.runtime != "vm2",
-        encode_bytes=args.encode_bytes and args.runtime != "vm2",
-        encode_floats=args.encode_floats and args.runtime != "vm2",
+        encode_strings=(strings or args.strings),
+        encode_numbers=(numbers or args.numbers),
+        encode_bytes=args.encode_bytes,
+        encode_floats=args.encode_floats,
         control_flow=args.control_flow,
         encoding_rounds=rounds,
-        use_runtime=args.runtime not in {"none", "vm", "vm2"},
-        rename_builtins=builtins and args.runtime != "vm2",
+        use_runtime=args.runtime not in {"none", "vm"},
+        rename_builtins=builtins,
         rename_private=args.rename_private,
         license_public_key=load_public_key(args.license_public_key) if args.license_public_key else None,
         license_file_name=args.license_file_name,
@@ -197,7 +194,7 @@ def _compile_pyc(source_file: Path) -> Path:
     return target
 
 
-def _check(input_path: Path, *, runtime: str = "python") -> int:
+def _check(input_path: Path) -> int:
     if not input_path.exists():
         raise SatanObfError(f"Input does not exist: {input_path}")
     files = [input_path] if input_path.is_file() else []
@@ -208,26 +205,19 @@ def _check(input_path: Path, *, runtime: str = "python") -> int:
     files.sort()
     if not files:
         raise SatanObfError(f"No Python files found in: {input_path}")
-
     failures = 0
     for file in files:
         try:
             with tokenize.open(str(file)) as stream:
-                source = stream.read()
-            if runtime == "vm2":
-                compile_vm2_source(source)
-            else:
-                compile(source, str(file), "exec")
-        except (OSError, UnicodeError, SyntaxError, LookupError, VM2CompileError) as exc:
+                compile(stream.read(), str(file), "exec")
+        except (OSError, UnicodeError, SyntaxError, LookupError) as exc:
             print(f"ERROR [{file}]: {exc}", file=sys.stderr)
             failures += 1
-
     if failures:
-        print(f"Found {failures} incompatible file(s) out of {len(files)}.", file=sys.stderr)
+        print(f"Found {failures} invalid Python file(s) out of {len(files)}.", file=sys.stderr)
         return 1
-    print(f"Validated {len(files)} Python file(s) for runtime '{runtime}'.")
+    print(f"Validated {len(files)} Python file(s).")
     return 0
-
 
 
 def _verify_outputs(python_paths: Sequence[Path], required_artifacts: Sequence[Path]) -> None:
@@ -436,15 +426,14 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
         raise SatanObfError(f"Input does not exist: {args.input}")
     selected = _selected_options(args)
     vm_runtime_file: Optional[Path] = None
-    vm2_runtime_file: Optional[Path] = None
     generated_paths: dict[str, Path] = {}
     runtime_artifacts: list[Path] = []
     if args.xor and args.runtime != "vm":
         raise SatanObfError("--xor requires --runtime vm.")
     encryption_password: Optional[bytes] = None
     if args.encryption_password_env:
-        if args.runtime not in {"vm", "vm2"}:
-            raise SatanObfError("--encryption-password-env requires --runtime vm or vm2.")
+        if args.runtime != "vm":
+            raise SatanObfError("--encryption-password-env requires --runtime vm.")
         if args.xor:
             raise SatanObfError("--encryption-password-env cannot be combined with --xor.")
         if not args.encryption_password_env.isidentifier():
@@ -455,20 +444,16 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                 f"Encryption password environment variable is missing or empty: {args.encryption_password_env}"
             )
         encryption_password = secret_value.encode("utf-8")
-    if args.runtime_signing_key and args.runtime not in {"vm", "vm2"}:
-        raise SatanObfError("--runtime-signing-key requires --runtime vm or vm2.")
+    if args.runtime_signing_key and args.runtime != "vm":
+        raise SatanObfError("--runtime-signing-key requires --runtime vm.")
     if args.runtime_signing_password_env and not args.runtime_signing_key:
         raise SatanObfError("--runtime-signing-password-env requires --runtime-signing-key.")
     if bool(args.themida_exe) != bool(args.themida_project):
         raise SatanObfError("--themida-exe and --themida-project must be supplied together.")
     if (args.themida_exe or args.themida_project) and not args.compile_cython:
         raise SatanObfError("Themida integration requires --compile-cython so SATANOBF has a native .pyd to protect.")
-    if args.compile_cython and args.runtime in {"vm", "vm2"}:
-        raise SatanObfError("--compile-cython and --runtime vm/vm2 are separate native backends; choose one.")
-    if args.runtime == "vm2" and args.license_public_key:
-        raise SatanObfError("SVM2 does not support embedded license guards yet; use --runtime vm or python.")
-    if args.runtime == "vm2" and args.pack != "zlib":
-        raise SatanObfError("SVM2 currently requires zlib packing; --pack none is not supported.")
+    if args.compile_cython and args.runtime == "vm":
+        raise SatanObfError("--compile-cython and --runtime vm are separate native backends; choose one.")
     if args.input.is_dir() and args.compile_cython:
         raise SatanObfError("--compile-cython currently compiles one .py module per invocation.")
     if args.input.is_file():
@@ -505,28 +490,6 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                 encoding="utf-8",
             )
             print(f"Created VM bootstrap: {destination}")
-            generated_paths[args.input.name] = destination
-        elif args.runtime == "vm2":
-            with tokenize.open(str(args.input)) as stream:
-                source_text = stream.read()
-            result = obfuscate_source(source_text, options=selected, filename=str(args.input))
-            payload = create_vm2_payload(result.code)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            vm2_runtime_file = build_vm2_runtime(output_root)
-            runtime_artifacts.append(vm2_runtime_file)
-            runtime_sha256 = hashlib.sha256(vm2_runtime_file.read_bytes()).hexdigest()
-            runtime_public_key, runtime_signature = _runtime_signature(args, runtime_sha256)
-            destination.write_text(
-                render_vm2_loader(
-                    payload, vm2_runtime_file.name, runtime_sha256,
-                    runtime_public_key=runtime_public_key,
-                    runtime_signature=runtime_signature,
-                    encryption_password=encryption_password,
-                    encryption_password_env=args.encryption_password_env,
-                ),
-                encoding="utf-8",
-            )
-            print(f"Created SVM2 loader: {destination}")
             generated_paths[args.input.name] = destination
         elif args.compile_cython:
             with tokenize.open(str(args.input)) as stream:
@@ -597,41 +560,6 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
                 if args.pyc:
                     print(f"Compiled: {_compile_pyc(destination)}")
             print(f"Created {len(results)} encrypted Python file(s) using one native runtime in: {output_root}")
-        elif args.runtime == "vm2":
-            project_root = args.input.resolve()
-            resolved_output = output_root.resolve()
-            if resolved_output == project_root or resolved_output.is_relative_to(project_root):
-                raise SatanObfError(
-                    "For SVM2 project output, choose a directory outside the input project."
-                )
-            with tempfile.TemporaryDirectory(prefix="satanobf-vm2-project-") as stage_name:
-                results = obfuscate_project(
-                    args.input, Path(stage_name), options=selected
-                )
-            vm2_runtime_file = build_vm2_runtime(output_root)
-            runtime_artifacts.append(vm2_runtime_file)
-            runtime_sha256 = hashlib.sha256(vm2_runtime_file.read_bytes()).hexdigest()
-            runtime_public_key, runtime_signature = _runtime_signature(args, runtime_sha256)
-            for relative, result in sorted(results.items()):
-                destination = _project_output_path(args.input, output_root, relative)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                runtime_relative = os.path.relpath(
-                    vm2_runtime_file, destination.parent
-                ).replace(os.sep, "/")
-                payload = create_vm2_payload(result.code)
-                loader = render_vm2_loader(
-                    payload, runtime_relative, runtime_sha256,
-                    runtime_public_key=runtime_public_key,
-                    runtime_signature=runtime_signature,
-                    encryption_password=encryption_password,
-                    encryption_password_env=args.encryption_password_env,
-                )
-                destination.write_text(loader, encoding="utf-8")
-                generated_paths[relative] = destination
-                print(f"Created SVM2 loader: {destination}")
-                if args.pyc:
-                    print(f"Compiled: {_compile_pyc(destination)}")
-            print(f"Created {len(results)} SVM2 Python file(s) using one native runtime in: {output_root}")
         else:
             results = obfuscate_project(args.input, output_root, options=selected)
             generated_paths.update({relative: _project_output_path(args.input, output_root, relative) for relative in results})
@@ -654,13 +582,6 @@ def _run_obfuscate(args: argparse.Namespace) -> int:
             print("Payload: AES-256-GCM authenticated encryption; decryption key is embedded in an obfuscated form.")
         print("Loader: custom Base512 representation, XOR-masked strings and short generated identifiers.")
         print("Runtime verification is embedded in the loader; no checksum sidecar is generated.")
-    elif args.runtime == "vm2":
-        if vm2_runtime_file is None:
-            raise RuntimeError("SVM2 native runtime was not built.")
-        print(f"Native SVM2 runtime: {vm2_runtime_file}")
-        print("Payload: custom SVM2 instructions compressed with zlib, encrypted with AES-256-GCM, and represented with Base512 in the .py loader.")
-        print("SVM2 runs its own native instruction loop; it does not load marshal code objects or call PyEval_EvalCode.")
-        print("Compatibility: supported Python subset only; unsupported syntax is rejected during compilation.")
     elif args.runtime == "native" or (args.runtime == "python" and (selected.encode_strings or selected.encode_numbers or selected.encode_bytes or selected.encode_floats)):
         runtime_file = _copy_runtime_helper(output_root)
         print(f"Runtime: {runtime_file}")
@@ -715,10 +636,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"Built native decoder: {path}")
             if args.kind in {"vm", "both", "all"}:
                 vm_path = build_vm_runtime(args.output)
-                print(f"Built native CPython-VM launcher: {vm_path}")
-            if args.kind in {"vm2", "all"}:
-                vm2_path = build_vm2_runtime(args.output)
-                print(f"Built native SVM2 interpreter: {vm2_path}")
+                print(f"Built native CPython VM runtime: {vm_path}")
             return 0
         if args.command == "license":
             password_name = getattr(args, "password_env", None)
@@ -758,13 +676,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"Machine-bound: {'yes' if payload['machine_id'] else 'no'}")
                 return 0
         if args.command == "check":
-            return _check(args.input, runtime=args.runtime)
+            return _check(args.input)
         if args.command == "info":
             print(f"SATANOBF {__version__}")
             print("Levels: 1=rename locals, 2=+BLAKE2s-derived XOR strings, 3=+XOR integers, 4=+2 seed-derivation rounds and aliases, 5=+3 rounds.")
-            print("VM mode: AES-256-GCM by default; --xor selects the legacy BLAKE2s-derived XOR format. This mode executes marshalled CPython code objects.")
-            print("VM2 mode: custom SVM2 bytecode interpreted by a separate native C instruction loop; does not execute marshal/PyCode objects.")
-            print("Runtime choices: python/native literal decoder, vm legacy CPython launcher, or vm2 native SVM2 interpreter.")
+            print("VM mode: AES-256-GCM by default; --xor selects the versioned BLAKE2s XOR-obfuscation format. This mode executes marshalled CPython code objects.")
+            print("Runtime choices: python/native literal decoder or vm native CPython launcher.")
             print("Built-in aliasing is conservative and skips names shadowed anywhere in the module.")
             print("Private renaming: --rename-private renames underscore-prefixed definitions and supported internal call sites; public names stay stable.")
             print("Cython mode: --compile-cython builds a native extension for one transformed .py module.")
