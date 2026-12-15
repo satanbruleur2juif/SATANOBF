@@ -20,12 +20,13 @@ FLAG_INTEGRITY = 0x04
 @dataclass(frozen=True)
 class VMPayload:
     data: bytes
-    key: bytes
+    key: Optional[bytes]
     nonce: bytes
     aad: bytes
     compressed: bool
     blob: bytes
     xor_enabled: bool = False
+    password_based: bool = False
 
 
 def _derive_key(seed: bytes, nonce: bytes, purpose: bytes) -> bytes:
@@ -101,8 +102,14 @@ def create_vm_payload(
     *,
     compressed: bool = True,
     xor_enabled: bool = False,
+    encryption_password: Optional[bytes] = None,
 ) -> VMPayload:
     del filename
+    if xor_enabled and encryption_password is not None:
+        raise ValueError("Password-derived encryption cannot be combined with --xor")
+    if encryption_password is not None and not encryption_password:
+        raise ValueError("Encryption password cannot be empty")
+
     code = compile(source, "<satanobf>", "exec", dont_inherit=True)
     raw = marshal.dumps(code)
     if len(raw) > MAX_PLAIN_SIZE:
@@ -140,20 +147,43 @@ def create_vm_payload(
             "Install it with: python -m pip install 'satanobf[protect]'"
         ) from exc
 
-    key = secrets.token_bytes(32)
     nonce = secrets.token_bytes(12)
     flags = FLAG_ZLIB if compressed else 0
-    aad = MAGIC + bytes((flags,))
+    password_based = encryption_password is not None
+    if password_based:
+        try:
+            from argon2.low_level import Type, hash_secret_raw
+        except ImportError as exc:
+            raise RuntimeError(
+                "Password-derived AES-256-GCM requires argon2-cffi. "
+                "Install it with: python -m pip install 'satanobf[protect]'"
+            ) from exc
+        salt = secrets.token_bytes(16)
+        aad = MAGIC + bytes((flags,)) + salt
+        key = hash_secret_raw(
+            secret=encryption_password,
+            salt=salt,
+            time_cost=3,
+            memory_cost=65536,
+            parallelism=1,
+            hash_len=32,
+            type=Type.ID,
+        )
+    else:
+        salt = b""
+        key = secrets.token_bytes(32)
+        aad = MAGIC + bytes((flags,))
     encrypted = AESGCM(key).encrypt(nonce, packed, aad)
     blob = aad + nonce + encrypted
     return VMPayload(
         data=encrypted,
-        key=key,
+        key=None if password_based else key,
         nonce=nonce,
         aad=aad,
         compressed=compressed,
         blob=blob,
         xor_enabled=False,
+        password_based=password_based,
     )
 
 
@@ -170,6 +200,7 @@ def render_vm_loader(
     *,
     runtime_public_key: Optional[bytes] = None,
     runtime_signature: Optional[bytes] = None,
+    encryption_password_env: Optional[str] = None,
 ) -> str:
     relative = runtime_relative_path.replace("\\", "/")
     parts = tuple(part for part in relative.split("/") if part)
@@ -185,6 +216,13 @@ def render_vm_loader(
         raise ValueError("Runtime digest must be a 64-character lowercase hex digest")
     if not payload.blob:
         raise ValueError("VM payload cannot be empty")
+    if payload.password_based:
+        if payload.xor_enabled or payload.key is not None or len(payload.aad) != 25:
+            raise ValueError("Invalid password-derived VM payload metadata")
+        if not encryption_password_env or not encryption_password_env.isidentifier():
+            raise ValueError("Password-derived VM loaders require a valid environment variable name")
+    elif encryption_password_env is not None:
+        raise ValueError("An encryption password environment variable was supplied for a non-password VM payload")
     if (runtime_public_key is None) != (runtime_signature is None):
         raise ValueError("Runtime signature requires both a public key and a signature")
     if runtime_public_key is not None and (
@@ -256,15 +294,29 @@ def render_vm_loader(
             f"getattr(v22, {_xor_string_expression('__satanobf__')})(__name__, __file__, v13)",
         ])
     else:
-        mask = secrets.randbelow(255) + 1
-        hidden_key = bytes(value ^ mask for value in payload.key)
-        lines.extend([
-            f"v25 = v5({_base512_encode(hidden_key)!r}, {len(hidden_key)})",
-            f"v26 = bytes((v27 ^ {mask} for v27 in v25))",
-            f"v28 = __import__({_xor_string_expression('cryptography.hazmat.primitives.ciphers.aead')}, fromlist=({_xor_string_expression('AESGCM')},))",
-            f"v29 = getattr(v28, {_xor_string_expression('AESGCM')})(v26)",
-            "v30 = v29.decrypt(v13[9:21], v13[21:], v13[:9])",
-        ])
+        if payload.password_based:
+            lines.extend([
+                f"v25 = __import__({_xor_string_expression('os')})",
+                f"v26 = getattr(v25, {_xor_string_expression('environ')}).get({_xor_string_expression(encryption_password_env)})",
+                f"if not v26: raise RuntimeError({_xor_string_expression('Required decryption secret is missing')})",
+                f"v27 = __import__({_xor_string_expression('argon2.low_level')}, fromlist=({_xor_string_expression('hash_secret_raw')}, {_xor_string_expression('Type')}))",
+                f"v28 = getattr(v27, {_xor_string_expression('hash_secret_raw')})(v26.encode('utf-8'), v13[9:25], time_cost=3, memory_cost=65536, parallelism=1, hash_len=32, type=getattr(v27, {_xor_string_expression('Type')}).ID)",
+                f"v29 = __import__({_xor_string_expression('cryptography.hazmat.primitives.ciphers.aead')}, fromlist=({_xor_string_expression('AESGCM')},))",
+                f"v30 = getattr(v29, {_xor_string_expression('AESGCM')})(v28)",
+                "v30 = v30.decrypt(v13[25:37], v13[37:], v13[:25])",
+            ])
+        else:
+            if payload.key is None:
+                raise ValueError("AES VM payload is missing its embedded key")
+            mask = secrets.randbelow(255) + 1
+            hidden_key = bytes(value ^ mask for value in payload.key)
+            lines.extend([
+                f"v25 = v5({_base512_encode(hidden_key)!r}, {len(hidden_key)})",
+                f"v26 = bytes((v27 ^ {mask} for v27 in v25))",
+                f"v27 = __import__({_xor_string_expression('cryptography.hazmat.primitives.ciphers.aead')}, fromlist=({_xor_string_expression('AESGCM')},))",
+                f"v28 = getattr(v27, {_xor_string_expression('AESGCM')})(v26)",
+                "v30 = v28.decrypt(v13[9:21], v13[21:], v13[:9])",
+            ])
         if payload.compressed:
             lines.extend([
                 f"v31 = __import__({_xor_string_expression('zlib')}).decompressobj()",
