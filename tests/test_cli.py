@@ -193,7 +193,7 @@ def test_cli_rust_compile_uses_selected_compiler(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
     assert cli.main([
         "obfuscate", str(source), "--to-rust", "--compile",
-        "--rustc", Path("fake-rustc"), "-o", str(output), "--verify",
+        "--rustc", "fake-rustc", "-o", str(output), "--verify",
     ]) == 0
     assert (output / "hello.rs").is_file()
     expected = output / ("hello.exe" if cli.os.name == "nt" else "hello")
