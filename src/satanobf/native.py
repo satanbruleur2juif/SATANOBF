@@ -14,7 +14,19 @@ PathLike = Union[str, Path]
 
 
 def _vm_runtime_is_loadable(extension: Path) -> bool:
-    if not extension.is_file() or extension.is_symlink() or extension.stat().st_size == 0:
+    if (
+        not extension.is_file()
+        or extension.is_symlink()
+        or extension.stat().st_size == 0
+        or extension.stat().st_size > 64 * 1024 * 1024
+    ):
+        return False
+    try:
+        # Reject legacy binaries before loading them. On Windows a loaded .pyd
+        # can remain locked for the lifetime of the process, preventing rebuild.
+        if b"SOBF_XOR_FORMAT_VERSION=2" not in extension.read_bytes():
+            return False
+    except OSError:
         return False
     spec = importlib.util.spec_from_file_location("_satanobf_vm", str(extension))
     if spec is None or spec.loader is None:
