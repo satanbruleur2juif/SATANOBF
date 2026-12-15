@@ -375,23 +375,34 @@ def _run_rust(args: argparse.Namespace) -> int:
         compiler = args.rustc or os.environ.get("RUSTC") or shutil.which("rustc")
         if not compiler:
             raise SatanObfError("rustc was not found. Install the stable Rust toolchain, then reopen the terminal.")
-        process = subprocess.run(
-            [str(compiler), "--edition=2021", "-C", f"opt-level={args.rust_optimize}",
-             str(rust_path), "-o", str(executable)],
-            cwd=str(output_dir), capture_output=True, text=True, check=False,
+        if isinstance(compiler, Path):
+            if compiler.exists():
+                compiler = str(compiler.resolve())
+            else:
+                compiler = str(compiler)
+        temp_executable = executable.with_name(
+            f".{executable.stem}.satanobf-tmp{executable.suffix}"
         )
-        if process.returncode:
-            if process.stdout: print(process.stdout, file=sys.stderr)
-            if process.stderr: print(process.stderr, file=sys.stderr)
-            executable.unlink(missing_ok=True)
-            raise SatanObfError(f"rustc failed with exit code {process.returncode}.")
-        if not executable.is_file() or executable.stat().st_size == 0:
-            raise SatanObfError("rustc reported success but the executable is missing or empty.")
+        temp_executable.unlink(missing_ok=True)
+        try:
+            process = subprocess.run(
+                [str(compiler), "--edition=2021", "-C", f"opt-level={args.rust_optimize}",
+                 str(rust_path.resolve()), "-o", str(temp_executable.resolve())],
+                cwd=str(output_dir.resolve()), capture_output=True, text=True, check=False,
+            )
+            if process.returncode:
+                if process.stdout: print(process.stdout, file=sys.stderr)
+                if process.stderr: print(process.stderr, file=sys.stderr)
+                raise SatanObfError(f"rustc failed with exit code {process.returncode}.")
+            if not temp_executable.is_file() or temp_executable.stat().st_size == 0:
+                raise SatanObfError("rustc reported success but the executable is missing or empty.")
+            if os.name == "nt" and temp_executable.read_bytes()[:2] != b"MZ":
+                raise SatanObfError("The generated file is not a valid Windows PE executable.")
+            temp_executable.replace(executable)
+        finally:
+            temp_executable.unlink(missing_ok=True)
         compiled = True
-        if os.name == "nt" and executable.read_bytes()[:2] != b"MZ":
-            raise SatanObfError("The generated file is not a valid Windows PE executable.")
         print(f"Compiled native executable: {executable}")
-
     if args.verify:
         if not rust_path.is_file() or rust_path.stat().st_size == 0:
             raise SatanObfError("Rust source verification failed.")
