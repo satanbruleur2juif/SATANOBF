@@ -5,7 +5,7 @@
 #include <string.h>
 
 /* SATANOBF v1 binary runtime. This delegates execution to CPython's VM. */
-#define SOBF_MAGIC "SOBFVM01"
+#define SOBF_MAGIC "SOBFXOR2"
 #define SOBF_MAGIC_SIZE 8
 #define SOBF_PREFIX_SIZE 89
 #define SOBF_TAG_SIZE 32
@@ -64,20 +64,26 @@ static PyObject *make_nonce_input(const char *label, Py_ssize_t label_len,
     return result;
 }
 
-static PyObject *make_block_input(const unsigned char *nonce, uint64_t counter) {
-    static const char label[] = "SATANOBF/v1/block/";
+static PyObject *make_block_input(
+    const unsigned char *nonce, uint64_t payload_length, uint64_t counter
+) {
+    static const char label[] = "SATANOBF/v2/block/";
+    unsigned char length_bytes[8];
     unsigned char counter_bytes[8];
     for (int i = 7; i >= 0; --i) {
+        length_bytes[i] = (unsigned char)(payload_length & 0xffu);
+        payload_length >>= 8;
         counter_bytes[i] = (unsigned char)(counter & 0xffu);
         counter >>= 8;
     }
     const Py_ssize_t label_len = (Py_ssize_t)(sizeof(label) - 1);
-    PyObject *result = PyBytes_FromStringAndSize(NULL, label_len + 16 + 8);
+    PyObject *result = PyBytes_FromStringAndSize(NULL, label_len + 16 + 8 + 8);
     if (result == NULL) return NULL;
     char *buffer = PyBytes_AS_STRING(result);
     memcpy(buffer, label, (size_t)label_len);
     memcpy(buffer + label_len, nonce, 16);
-    memcpy(buffer + label_len + 16, counter_bytes, 8);
+    memcpy(buffer + label_len + 16, length_bytes, 8);
+    memcpy(buffer + label_len + 24, counter_bytes, 8);
     return result;
 }
 
@@ -163,7 +169,7 @@ static PyObject *satanobf_execute_payload(
     }
 
     if (integrity_enabled) {
-        static const char auth_label[] = "SATANOBF/v1/auth/";
+        static const char auth_label[] = "SATANOBF/v2/auth/";
         PyObject *auth_input = make_nonce_input(
             auth_label, (Py_ssize_t)(sizeof(auth_label) - 1), nonce);
         PyObject *auth_key = auth_input ? blake2s_digest(seed_obj, auth_input) : NULL;
@@ -229,7 +235,7 @@ static PyObject *satanobf_execute_payload(
     unsigned char *output = (unsigned char *)PyBytes_AS_STRING(decrypted);
 
     if (xor_enabled) {
-        static const char stream_label[] = "SATANOBF/v1/stream/";
+        static const char stream_label[] = "SATANOBF/v2/stream/";
         PyObject *stream_input = make_nonce_input(
             stream_label, (Py_ssize_t)(sizeof(stream_label) - 1), nonce);
         PyObject *stream_key = stream_input ? blake2s_digest(seed_obj, stream_input) : NULL;
@@ -244,7 +250,7 @@ static PyObject *satanobf_execute_payload(
         Py_ssize_t offset = 0;
         uint64_t counter = 0;
         while (offset < ciphertext_len) {
-            PyObject *block_input = make_block_input(nonce, counter);
+            PyObject *block_input = make_block_input(nonce, (uint64_t)ciphertext_len, counter);
             PyObject *mask_obj = block_input ? blake2s_digest(stream_key, block_input) : NULL;
             Py_XDECREF(block_input);
             if (mask_obj == NULL) {
@@ -535,5 +541,11 @@ static struct PyModuleDef SatanObfVMModule = {
 };
 
 PyMODINIT_FUNC PyInit__satanobf_vm(void) {
-    return PyModule_Create(&SatanObfVMModule);
+    PyObject *module = PyModule_Create(&SatanObfVMModule);
+    if (module == NULL) return NULL;
+    if (PyModule_AddIntConstant(module, "SOBF_XOR_FORMAT_VERSION", 2) < 0) {
+        Py_DECREF(module);
+        return NULL;
+    }
+    return module;
 }
