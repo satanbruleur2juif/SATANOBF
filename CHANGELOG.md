@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- Added Argon2id-derived AES-256-GCM encryption for VM and SVM2 payloads through --encryption-password-env; the derived payload key is no longer embedded in the generated loader.
+- Added optional argon2-cffi dependency to the protect extra for password-derived encryption.
+
+## [Unreleased]
+
+### Added
 - Added a conservative Python-to-Rust AST transpiler for a statically typed scalar subset.
 - Added `--to-rust` to emit Rust source and `--compile` to invoke `rustc` for a native host executable (a Windows `.exe` when built on Windows).
 - Added Rust source/executable verification and build-report support.
