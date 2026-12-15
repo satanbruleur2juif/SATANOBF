@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- Added CPython 3.15 to package classifiers, Windows native-runtime builds, Rust transpiler tests, and versioned release assets.
+
+### Changed
+- Raised the optional Cython minimum to 3.3.0 so Cython-based native module builds use the release line adapted for Python 3.15.
+
+### Added
 - Added a conservative Python-to-Rust AST transpiler for a statically typed scalar subset.
 - Added --to-rust to emit Rust source and --compile to invoke rustc for a native host executable (a Windows .exe when built on Windows).
 - Added Rust source/executable verification and build-report support.
