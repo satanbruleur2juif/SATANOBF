@@ -97,12 +97,12 @@ keyword_order = list(keyword_mapping)
 
 
 def test_svm2_randomizes_opcode_values_per_compiled_scope():
-    program = compile_source("VALUE = 42\\n")
+    program = compile_source("VALUE = 42\n")
     key = program["opcode_key"]
     assert isinstance(key, int) and 1 <= key <= 255
     assert [opcode ^ key for opcode, _ in program["code"]] == [0, 2, 0, 22]
 
-    nested = compile_source("def calculate():\\n    return 42\\n")
+    nested = compile_source("def calculate():\n    return 42\n")
     parent_key = nested["opcode_key"]
     function_program = next(
         argument
