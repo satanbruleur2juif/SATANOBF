@@ -96,7 +96,7 @@ def test_build_runtime_all_builds_every_native_runtime(tmp_path: Path, monkeypat
 
 def test_check_validates_python_syntax_without_runtime_selector(tmp_path: Path):
     source = tmp_path / "valid.py"
-    source.write_text("VALUE = 42\\n", encoding="utf-8")
+    source.write_text("VALUE = 42\n", encoding="utf-8")
     assert main(["check", str(source)]) == 0
 
 
