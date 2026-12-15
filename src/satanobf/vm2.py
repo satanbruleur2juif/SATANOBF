@@ -149,6 +149,8 @@ class _Compiler:
         self.code: list[list[Any]] = []
         self.loops: list[_Loop] = []
         self.exception_depth = 0
+        # Every module/function/class scope gets its own bytecode opcode key.
+        self.opcode_key = secrets.randbelow(255) + 1
 
     def emit(self, opname: str, argument: Any = None) -> int:
         self.code.append([OPS[opname], argument])
@@ -174,12 +176,17 @@ class _Compiler:
             for statement in statements:
                 scope.visit(statement)
             local_names = sorted(scope.bound)
+        encoded_code = [
+            [opcode ^ self.opcode_key, argument]
+            for opcode, argument in self.code
+        ]
         return {
             "version": SVM2_FORMAT_VERSION,
             "scope": "class" if self.class_scope else ("function" if self.function else "module"),
             "params": list(self.parameters),
             "locals": local_names,
-            "code": self.code,
+            "opcode_key": self.opcode_key,
+            "code": encoded_code,
         }
 
     def fail(self, node: ast.AST, reason: str) -> None:

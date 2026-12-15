@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- Added SVM2 format v4 with independently keyed opcode encoding for module, function, and class instruction streams; the native C interpreter decodes opcodes before dispatch.
 - Added CPython 3.15 to package classifiers, Windows native-runtime builds, Rust transpiler tests, and versioned release assets.
 
 ### Changed

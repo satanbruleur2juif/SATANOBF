@@ -78,7 +78,7 @@ keyword_mapping = dict(alpha=1, beta=2, gamma=3)
 keyword_order = list(keyword_mapping)
 """
     program = compile_source(source)
-    assert program["version"] == 3
+    assert program["version"] == 4
     assert program["code"]
     assert all(isinstance(item[0], int) for item in program["code"])
 
@@ -94,6 +94,24 @@ keyword_order = list(keyword_mapping)
     assert namespace["box"].value == 17
     assert namespace["mapping_order"] == ["first", "second", "third"]
     assert namespace["keyword_order"] == ["alpha", "beta", "gamma"]
+
+
+def test_svm2_randomizes_opcode_values_per_compiled_scope():
+    program = compile_source("VALUE = 42\\n")
+    key = program["opcode_key"]
+    assert isinstance(key, int) and 1 <= key <= 255
+    assert [opcode ^ key for opcode, _ in program["code"]] == [0, 2, 0, 22]
+
+    nested = compile_source("def calculate():\\n    return 42\\n")
+    parent_key = nested["opcode_key"]
+    function_program = next(
+        argument
+        for opcode, argument in nested["code"]
+        if (opcode ^ parent_key) == 21
+    )
+    child_key = function_program["opcode_key"]
+    assert isinstance(child_key, int) and 1 <= child_key <= 255
+    assert [opcode ^ child_key for opcode, _ in function_program["code"]] == [0, 22, 0, 22]
 
 
 def test_svm2_for_else_runs_only_when_loop_exhausts(tmp_path: Path, vm2_native_runtime):
@@ -332,7 +350,7 @@ def test_svm2_for_break_releases_iterator_before_skipping_else():
     cleanup_targets = [
         argument
         for opcode, argument in code
-        if opcode == 14
+        if (opcode ^ program["opcode_key"]) == 14
         and isinstance(argument, int)
         and 0 <= argument < len(code)
         and code[argument][0] == 3

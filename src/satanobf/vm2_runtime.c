@@ -307,6 +307,18 @@ static int vm2_run_program(PyObject *program, PyObject *globals, PyObject *local
         PyErr_SetString(PyExc_ValueError, "Invalid SVM2 instruction stream or local-name table");
         return -1;
     }
+    PyObject *opcode_key_object = PyDict_GetItemString(program, "opcode_key");
+    if (opcode_key_object == NULL) {
+        PyErr_SetString(PyExc_ValueError, "SVM2 program is missing its opcode key");
+        return -1;
+    }
+    long opcode_key = PyLong_AsLong(opcode_key_object);
+    if (opcode_key == -1 && PyErr_Occurred()) return -1;
+    if (opcode_key < 1 || opcode_key > 255) {
+        PyErr_SetString(PyExc_ValueError, "Invalid SVM2 opcode key");
+        return -1;
+    }
+
     Py_ssize_t code_size = PyList_GET_SIZE(code);
     if (code_size > SOBF2_MAX_INSTRUCTIONS) {
         PyErr_SetString(PyExc_ValueError, "SVM2 instruction limit exceeded");
@@ -349,6 +361,11 @@ run_loop:
         }
         long opcode = PyLong_AsLong(PyList_GET_ITEM(instruction, 0));
         if (opcode == -1 && PyErr_Occurred()) goto error;
+        if (opcode < 0 || opcode > 255) {
+            PyErr_SetString(PyExc_ValueError, "Invalid encoded SVM2 opcode");
+            goto error;
+        }
+        opcode ^= opcode_key;
         PyObject *argument = PyList_GET_ITEM(instruction, 1);
 
         if (opcode == 0) {
@@ -1074,7 +1091,7 @@ static PyObject *vm2_run(PyObject *self, PyObject *args) {
     }
     PyObject *version = PyDict_GetItemString(program, "version");
     long version_number = version ? PyLong_AsLong(version) : -1;
-    if (version_number != 3 || PyErr_Occurred()) {
+    if (version_number != 4 || PyErr_Occurred()) {
         Py_DECREF(program);
         PyErr_Clear();
         PyErr_SetString(PyExc_ValueError, "Unsupported SVM2 program version");
@@ -1121,7 +1138,7 @@ PyMODINIT_FUNC PyInit__satanobf_vm2(void) {
     if (PyType_Ready(&VM2FunctionType) < 0) return NULL;
     PyObject *module = PyModule_Create(&VM2Module);
     if (module == NULL) return NULL;
-    if (PyModule_AddIntConstant(module, "SVM2_FORMAT_VERSION", 3) < 0) {
+    if (PyModule_AddIntConstant(module, "SVM2_FORMAT_VERSION", 4) < 0) {
         Py_DECREF(module);
         return NULL;
     }
