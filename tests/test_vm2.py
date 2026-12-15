@@ -523,3 +523,31 @@ def test_svm2_loader_checks_ed25519_runtime_signature(
         exec(compile(invalid_loader, str(script), "exec"), {
             "__name__": "__main__", "__file__": str(script),
         })
+
+
+def test_svm2_loader_uses_argon2id_password_without_embedding_secret(
+    tmp_path: Path, monkeypatch, vm2_runtime_path: Path, vm2_native_runtime
+):
+    secret = "a-long-test-secret-for-satanobf"
+    monkeypatch.setenv("SATANOBF_TEST_SECRET", secret)
+    runtime_path = _copy_vm2_runtime(vm2_runtime_path, tmp_path)
+    payload = create_vm2_payload("VALUE = 40 + 2\n")
+    import hashlib
+
+    loader = render_vm2_loader(
+        payload, runtime_path.name, hashlib.sha256(runtime_path.read_bytes()).hexdigest(),
+        encryption_password=secret.encode("utf-8"),
+        encryption_password_env="SATANOBF_TEST_SECRET",
+    )
+    assert secret not in loader
+    script = tmp_path / "password_protected.py"
+    script.write_text(loader, encoding="utf-8")
+    namespace = {"__name__": "__main__", "__file__": str(script)}
+    exec(compile(loader, str(script), "exec"), namespace)
+    assert namespace["VALUE"] == 42
+
+    monkeypatch.setenv("SATANOBF_TEST_SECRET", "wrong-secret")
+    with pytest.raises(Exception):
+        exec(compile(loader, str(script), "exec"), {
+            "__name__": "__main__", "__file__": str(script),
+        })
