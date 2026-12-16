@@ -212,7 +212,7 @@ def test_strong_xor_literals_are_cached_and_self_contained():
 
 def test_compact_literal_encoding_controls_size_growth_and_shadowed_bytes():
     payload = b"A" * (64 * 1024)
-    source = "bytes = 'shadowed built-in'\\nDATA = " + repr(payload) + "\\n"
+    source = "bytes = 'shadowed built-in'\nDATA = " + repr(payload) + "\n"
     result = obfuscate_source(
         source,
         options=ObfuscationOptions(
