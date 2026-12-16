@@ -54,7 +54,7 @@ For self-contained source output with no VM binary and no companion runtime modu
 satanobf obfuscate .\main.py --level 5 --xor --runtime none --verify -o .\dist
 ~~~
 
-In source mode, `--xor` masks string, integer, bytes, and float literals with a per-literal 256-bit seed and 128-bit nonce. With `--runtime none`, the decoder is embedded in the generated Python file and uses only the standard library. Decoded values are cached after first use, so loops do not repeatedly derive the same stream. No VM `.pyd`, native extension, or `satanobf_runtime.py` is required.
+In source mode, `--xor` masks string, integer, bytes, and float literals with a per-literal 256-bit seed and 128-bit nonce. With `--runtime none`, the decoder is embedded in the generated Python file and uses only the standard library. Decoded values are cached after first use, so loops do not repeatedly derive the same stream. Literal payload bytes are emitted as compact hexadecimal strings and reconstructed with the standard library, rather than as large tuples of decimal byte values. This substantially reduces generated source growth while keeping the output self-contained. No VM `.pyd`, native extension, or `satanobf_runtime.py` is required.
 
 VM mode keeps the entrypoint as a .py loader and stores the compiled CPython code object in a protected payload. AES-256-GCM is the default; `--xor` selects the optional XOR-obfuscation format.
 
