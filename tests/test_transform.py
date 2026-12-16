@@ -208,3 +208,22 @@ def test_strong_xor_literals_are_cached_and_self_contained():
     assert scope["RATIO"].hex() == (0.125).hex()
     text_decoder = next(value for name, value in scope.items() if name.startswith("_sb_text"))
     assert text_decoder.cache_info().hits >= 19
+
+
+def test_compact_literal_encoding_controls_size_growth_and_shadowed_bytes():
+    payload = b"A" * (64 * 1024)
+    source = "bytes = 'shadowed built-in'\\nDATA = " + repr(payload) + "\\n"
+    result = obfuscate_source(
+        source,
+        options=ObfuscationOptions(
+            encode_bytes=True,
+            strong_xor=True,
+            use_runtime=False,
+        ),
+    )
+    source_size = len(source.encode("utf-8"))
+    output_size = len(result.code.encode("utf-8"))
+
+    assert ".bytes.fromhex(" in result.code
+    assert output_size < source_size * 2.5
+    assert execute(result.code)["DATA"] == payload
