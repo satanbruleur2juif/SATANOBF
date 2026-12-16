@@ -176,15 +176,15 @@ def _inline_xor_helper_source(
     """Build a compact self-contained literal decoder backed by the standard library."""
     conversion = {
         "text": "return decoded.decode('utf-8', 'surrogatepass')",
-        "number": "return int.from_bytes(decoded, 'big')",
+        "number": "return _int.from_bytes(decoded, 'big')",
         "bytes": "return decoded",
-        "float": "return float.fromhex(decoded.decode('ascii'))",
+        "float": "return _float.fromhex(decoded.decode('ascii'))",
     }
     if kind not in conversion:
         raise ValueError(f"Unsupported literal kind: {kind}")
     return (
         f"@{cache_alias}.lru_cache(maxsize=None)\n"
-        f"def {helper}(data, seed, nonce, _bytes={bytes_alias}.bytes, _hash={hash_alias}.blake2s):\n"
+        f"def {helper}(data, seed, nonce, _bytes={bytes_alias}.bytes, _int={bytes_alias}.int, _float={bytes_alias}.float, _hash={hash_alias}.blake2s):\n"
         "    key = _bytes(seed)\n"
         "    iv = _bytes(nonce)\n"
         "    size = len(data)\n"
@@ -451,6 +451,7 @@ def transform_source(
                 encoding_rounds, runtime_alias, "text", strong_xor, compact_bytes_alias,
             )
             tree = encoder.visit(tree)
+            compact_encoding_used = compact_encoding_used or encoder.used
             runtime_used = runtime_used or (encoder.used and runtime_alias is not None)
             if encoder.used and runtime_alias is None:
                 helper = encoder.helper
