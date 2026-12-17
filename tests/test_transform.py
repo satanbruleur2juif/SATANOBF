@@ -1,3 +1,4 @@
+import re
 import sys
 
 import pytest
@@ -175,14 +176,20 @@ EXPRESSION = "left" if predicate(True) else "right"
 
 
 def test_strong_xor_literals_are_cached_and_self_contained():
+    # The loop literal is long enough (>= _SMALL_LITERAL_THRESHOLD bytes) to use
+    # the heavy keystream path, so both the cache behaviour and the SATANOBF-XOR-V2
+    # marker are exercised here. Smaller constants use the compact path and are
+    # covered by test_small_strong_xor_literals_skip_per_literal_key below.
+    loop_literal = "cached loop literal exercising the heavy keystream path"
+    assert len(loop_literal.encode("utf-8")) >= 24
     source = (
-        "MESSAGE = 'strong xor literal'\n"
+        "MESSAGE = 'strong xor literal that is long enough for the heavy path'\n"
         "NUMBER = 987654321\n"
         "DATA = b'private-bytes\\x00\\xff'\n"
         "RATIO = 0.125\n"
         "def repeat():\n"
         "    for _ in range(20):\n"
-        "        len('cached loop literal')\n"
+        f"        len({loop_literal!r})\n"
         "repeat()\n"
     )
     result = obfuscate_source(
@@ -202,12 +209,69 @@ def test_strong_xor_literals_are_cached_and_self_contained():
     assert "SATANOBF-XOR-V2" in result.code
     assert "satanobf_runtime" not in result.code
     scope = execute(result.code)
-    assert scope["MESSAGE"] == "strong xor literal"
+    assert scope["MESSAGE"] == "strong xor literal that is long enough for the heavy path"
     assert scope["NUMBER"] == 987654321
     assert scope["DATA"] == b"private-bytes\x00\xff"
     assert scope["RATIO"].hex() == (0.125).hex()
-    text_decoder = next(value for name, value in scope.items() if name.startswith("_sb_text"))
-    assert text_decoder.cache_info().hits >= 19
+    # The heavy text decoder (not the compact "_sb_text_s" one) handles the
+    # repeated long literal, so it must show the cache hits from the loop.
+    heavy_text_decoder = next(
+        value for name, value in scope.items()
+        if name.startswith("_sb_text") and not name.startswith("_sb_text_s")
+    )
+    assert heavy_text_decoder.cache_info().hits >= 19
+
+
+def test_small_strong_xor_literals_skip_per_literal_key():
+    # Many small constants: under strong_xor each previously embedded a 32-byte
+    # seed + 16-byte nonce, so the fixed per-literal key material dominated the
+    # output. The compact path reuses the lightweight per-round XOR keys for
+    # small literals instead, which must stay functionally correct and must not
+    # emit the heavy keystream marker when every literal is small.
+    source = "".join(f"N{i} = {i}\n" for i in range(200))
+    options = ObfuscationOptions(
+        encode_numbers=True,
+        strong_xor=True,
+        use_runtime=False,
+        encoding_rounds=3,
+    )
+    result = obfuscate_source(source, options=options)
+    # No literal is large enough for the heavy path, so its marker is absent.
+    assert "SATANOBF-XOR-V2" not in result.code
+    assert "satanobf_runtime" not in result.code
+    assert ".bytes.fromhex(" in result.code
+    scope = execute(result.code)
+    for i in range(200):
+        assert scope[f"N{i}"] == i
+
+    # The heavy path embeds a 32-byte seed (64 hex chars) and 16-byte nonce
+    # (32 hex chars) per literal. The compact small path must not: every
+    # fromhex() argument in the body should be short, carrying only the tiny
+    # XORed payload, never a 64-hex-char seed.
+    hex_lengths = [len(m) for m in re.findall(r"fromhex\('([0-9a-f]*)'\)", result.code)]
+    assert hex_lengths, "expected compact fromhex payloads"
+    assert max(hex_lengths) <= 8, f"unexpected large key material: {max(hex_lengths)} hex chars"
+
+
+def test_runtime_strong_xor_keeps_three_argument_call_shape():
+    # When strong_xor is combined with the external runtime, every literal must
+    # keep the heavy (data, seed, nonce) call shape the runtime decoder expects.
+    # The small-literal size optimisation only applies to self-contained output
+    # (--runtime none); it must never collapse the runtime call to (data, keys).
+    source = "SHORT = 'hi'\nLONG = 'literal comfortably past the small threshold'\n"
+    result = obfuscate_source(
+        source,
+        options=ObfuscationOptions(
+            encode_strings=True,
+            strong_xor=True,
+            use_runtime=True,
+            encoding_rounds=2,
+        ),
+    )
+    calls = re.findall(r"\.decode_text\([^\n]*\)", result.code)
+    assert calls, "expected runtime decode_text calls"
+    for call in calls:
+        assert call.count("fromhex") == 3, f"runtime call lost seed/nonce: {call}"
 
 
 def test_compact_literal_encoding_controls_size_growth_and_shadowed_bytes():

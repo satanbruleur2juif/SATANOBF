@@ -234,10 +234,24 @@ def _legacy_literal_helper_source(
     }[kind]
 
 
+#: Below this many raw payload bytes, a self-contained strong_xor literal skips
+#: its own 32-byte seed + 16-byte nonce (48 bytes of key material, ~96 hex
+#: characters once compacted) and falls back to the lightweight per-round XOR
+#: used by the legacy (non strong_xor) mode instead. That fixed 48-byte cost is
+#: paid by every literal regardless of its own size, so for small constants
+#: (flags, short ints, short strings) it dominates the generated source far
+#: more than the payload itself. This is purely a size trade-off: the
+#: lightweight keys are just as visible in the generated source as the heavy
+#: seed/nonce would be, so it does not change what an attacker who has the
+#: output file can recover.
+_SMALL_LITERAL_THRESHOLD = 24
+
+
 class _LiteralEncoder(ast.NodeTransformer):
     def __init__(self, helper: str, method: str, protected: Set[int], rounds: int,
                  runtime_alias: Optional[str], kind: str, strong_xor: bool = False,
-                 bytes_alias: str = "_sbb") -> None:
+                 bytes_alias: str = "_sbb", helper_small: Optional[str] = None,
+                 small_threshold: int = _SMALL_LITERAL_THRESHOLD) -> None:
         self.helper = helper
         self.method = method
         self.protected = protected
@@ -246,7 +260,11 @@ class _LiteralEncoder(ast.NodeTransformer):
         self.kind = kind
         self.strong_xor = strong_xor
         self.bytes_alias = bytes_alias
+        self.helper_small = helper_small
+        self.small_threshold = small_threshold
         self.used = False
+        self.strong_used = False
+        self.small_used = False
 
     def _bytes_from_hex(self, value: bytes) -> ast.Call:
         bytes_object = ast.Attribute(
@@ -278,7 +296,16 @@ class _LiteralEncoder(ast.NodeTransformer):
             width = max(1, (node.value.bit_length() + 7) // 8)
             raw = node.value.to_bytes(width, "big", signed=False)
 
-        if self.strong_xor:
+        use_small_literal_path = (
+            self.strong_xor
+            and self.runtime_alias is None
+            and self.helper_small is not None
+            and len(raw) < self.small_threshold
+        )
+
+        heavy = False
+        if self.strong_xor and not use_small_literal_path:
+            heavy = True
             seed = secrets.token_bytes(32)
             for round_index in range(self.rounds):
                 seed = hashlib.blake2s(
@@ -296,6 +323,15 @@ class _LiteralEncoder(ast.NodeTransformer):
                 )
             else:
                 function = ast.Name(id=self.helper, ctx=ast.Load())
+                self.strong_used = True
+        elif use_small_literal_path:
+            keys = [secrets.randbelow(254) + 1 for _ in range(self.rounds)]
+            encoded = raw
+            for key in keys:
+                encoded = bytes(value ^ key for value in encoded)
+            parameters = keys
+            function = ast.Name(id=self.helper_small, ctx=ast.Load())
+            self.small_used = True
         elif self.runtime_alias:
             seed = secrets.token_bytes(32)
             for round_index in range(self.rounds):
@@ -318,7 +354,7 @@ class _LiteralEncoder(ast.NodeTransformer):
             function = ast.Name(id=self.helper, ctx=ast.Load())
 
         data_argument = self._bytes_from_hex(encoded)
-        if self.strong_xor:
+        if heavy:
             arguments = [
                 data_argument,
                 self._bytes_from_hex(parameters[0]),
@@ -446,9 +482,11 @@ def transform_source(
             warnings.append("String encoding was skipped because 'from __future__ import annotations' is present.")
         else:
             protected = _docstring_nodes(tree) | _pattern_constant_nodes(tree) | _fstring_constant_nodes(tree)
+            helper_small = _unique_identifier(tree, "_sb_text_s") if strong_xor and runtime_alias is None else None
             encoder = _LiteralEncoder(
                 _unique_identifier(tree, "_sb_text"), "decode_text", protected,
                 encoding_rounds, runtime_alias, "text", strong_xor, compact_bytes_alias,
+                helper_small,
             )
             tree = encoder.visit(tree)
             compact_encoding_used = compact_encoding_used or encoder.used
@@ -459,10 +497,13 @@ def transform_source(
                     helpers.append(f"import functools as {inline_cache_alias}")
                     inline_cache_imported = True
                 if strong_xor:
-                    if not inline_hash_imported:
-                        helpers.append(f"import hashlib as {inline_hash_alias}")
-                        inline_hash_imported = True
-                    helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "text", compact_bytes_alias))
+                    if encoder.strong_used:
+                        if not inline_hash_imported:
+                            helpers.append(f"import hashlib as {inline_hash_alias}")
+                            inline_hash_imported = True
+                        helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "text", compact_bytes_alias))
+                    if encoder.small_used:
+                        helpers.append(_legacy_literal_helper_source(encoder.helper_small, inline_cache_alias, "text", compact_bytes_alias))
                 else:
                     helpers.append(_legacy_literal_helper_source(helper, inline_cache_alias, "text", compact_bytes_alias))
 
@@ -470,9 +511,11 @@ def transform_source(
         protected = _pattern_constant_nodes(tree)
         if future_annotations:
             protected |= _annotation_constant_nodes(tree)
+        helper_small = _unique_identifier(tree, "_sb_number_s") if strong_xor and runtime_alias is None else None
         encoder = _LiteralEncoder(
             _unique_identifier(tree, "_sb_number"), "decode_int", protected,
             encoding_rounds, runtime_alias, "number", strong_xor, compact_bytes_alias,
+            helper_small,
         )
         tree = encoder.visit(tree)
         compact_encoding_used = compact_encoding_used or encoder.used
@@ -483,10 +526,13 @@ def transform_source(
                 helpers.append(f"import functools as {inline_cache_alias}")
                 inline_cache_imported = True
             if strong_xor:
-                if not inline_hash_imported:
-                    helpers.append(f"import hashlib as {inline_hash_alias}")
-                    inline_hash_imported = True
-                helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "number", compact_bytes_alias))
+                if encoder.strong_used:
+                    if not inline_hash_imported:
+                        helpers.append(f"import hashlib as {inline_hash_alias}")
+                        inline_hash_imported = True
+                    helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "number", compact_bytes_alias))
+                if encoder.small_used:
+                    helpers.append(_legacy_literal_helper_source(encoder.helper_small, inline_cache_alias, "number", compact_bytes_alias))
             else:
                 helpers.append(_legacy_literal_helper_source(helper, inline_cache_alias, "number", compact_bytes_alias))
 
@@ -494,9 +540,11 @@ def transform_source(
         protected = _pattern_constant_nodes(tree)
         if future_annotations:
             protected |= _annotation_constant_nodes(tree)
+        helper_small = _unique_identifier(tree, "_sb_bytes_s") if strong_xor and runtime_alias is None else None
         encoder = _LiteralEncoder(
             _unique_identifier(tree, "_sb_bytes"), "decode_bytes", protected,
             encoding_rounds, runtime_alias, "bytes", strong_xor, compact_bytes_alias,
+            helper_small,
         )
         tree = encoder.visit(tree)
         compact_encoding_used = compact_encoding_used or encoder.used
@@ -507,10 +555,13 @@ def transform_source(
                 helpers.append(f"import functools as {inline_cache_alias}")
                 inline_cache_imported = True
             if strong_xor:
-                if not inline_hash_imported:
-                    helpers.append(f"import hashlib as {inline_hash_alias}")
-                    inline_hash_imported = True
-                helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "bytes", compact_bytes_alias))
+                if encoder.strong_used:
+                    if not inline_hash_imported:
+                        helpers.append(f"import hashlib as {inline_hash_alias}")
+                        inline_hash_imported = True
+                    helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "bytes", compact_bytes_alias))
+                if encoder.small_used:
+                    helpers.append(_legacy_literal_helper_source(encoder.helper_small, inline_cache_alias, "bytes", compact_bytes_alias))
             else:
                 helpers.append(_legacy_literal_helper_source(helper, inline_cache_alias, "bytes", compact_bytes_alias))
 
@@ -518,9 +569,11 @@ def transform_source(
         protected = _pattern_constant_nodes(tree)
         if future_annotations:
             protected |= _annotation_constant_nodes(tree)
+        helper_small = _unique_identifier(tree, "_sb_float_s") if strong_xor and runtime_alias is None else None
         encoder = _LiteralEncoder(
             _unique_identifier(tree, "_sb_float"), "decode_float", protected,
             encoding_rounds, runtime_alias, "float", strong_xor, compact_bytes_alias,
+            helper_small,
         )
         tree = encoder.visit(tree)
         compact_encoding_used = compact_encoding_used or encoder.used
@@ -531,10 +584,13 @@ def transform_source(
                 helpers.append(f"import functools as {inline_cache_alias}")
                 inline_cache_imported = True
             if strong_xor:
-                if not inline_hash_imported:
-                    helpers.append(f"import hashlib as {inline_hash_alias}")
-                    inline_hash_imported = True
-                helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "float", compact_bytes_alias))
+                if encoder.strong_used:
+                    if not inline_hash_imported:
+                        helpers.append(f"import hashlib as {inline_hash_alias}")
+                        inline_hash_imported = True
+                    helpers.append(_inline_xor_helper_source(helper, inline_hash_alias, inline_cache_alias, "float", compact_bytes_alias))
+                if encoder.small_used:
+                    helpers.append(_legacy_literal_helper_source(encoder.helper_small, inline_cache_alias, "float", compact_bytes_alias))
             else:
                 helpers.append(_legacy_literal_helper_source(helper, inline_cache_alias, "float", compact_bytes_alias))
 
