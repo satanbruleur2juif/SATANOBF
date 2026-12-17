@@ -1,3 +1,4 @@
+# W claude code for fixing error
 # SATANOBF 2.1.0
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
