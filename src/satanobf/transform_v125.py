@@ -304,6 +304,7 @@ class _LiteralEncoder(ast.NodeTransformer):
         )
 
         heavy = False
+        small = False
         if self.strong_xor and not use_small_literal_path:
             heavy = True
             seed = secrets.token_bytes(32)
@@ -329,9 +330,16 @@ class _LiteralEncoder(ast.NodeTransformer):
             encoded = raw
             for key in keys:
                 encoded = bytes(value ^ key for value in encoded)
-            parameters = keys
+            # The keys are carried as a bytes literal via fromhex(), not as an
+            # int tuple. A later encoder pass (e.g. encode_numbers running after
+            # encode_strings) would otherwise re-encode each injected int key as
+            # its own decoder call, inflating the output far past the heavy path
+            # it was meant to undercut. A fromhex() string is immune the same way
+            # the heavy path's seed/nonce are.
+            parameters = bytes(keys)
             function = ast.Name(id=self.helper_small, ctx=ast.Load())
             self.small_used = True
+            small = True
         elif self.runtime_alias:
             seed = secrets.token_bytes(32)
             for round_index in range(self.rounds):
@@ -360,6 +368,8 @@ class _LiteralEncoder(ast.NodeTransformer):
                 self._bytes_from_hex(parameters[0]),
                 self._bytes_from_hex(parameters[1]),
             ]
+        elif small:
+            arguments = [data_argument, self._bytes_from_hex(parameters)]
         else:
             arguments = [
                 data_argument,

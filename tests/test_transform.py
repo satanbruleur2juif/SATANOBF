@@ -253,6 +253,39 @@ def test_small_strong_xor_literals_skip_per_literal_key():
     assert max(hex_lengths) <= 8, f"unexpected large key material: {max(hex_lengths)} hex chars"
 
 
+def test_small_literal_keys_survive_a_later_number_pass():
+    # Regression: the small-literal path carries its XOR keys as a bytes literal,
+    # not an int tuple. If the keys were ints, the number encoder (which runs
+    # after the string encoder) would re-encode every injected key as its own
+    # decoder call, so a file with many short strings AND numbers would grow far
+    # past the heavy path instead of shrinking below it.
+    source = "".join(f"S{i} = 'k{i}'\n" for i in range(150))
+    source += "".join(f"N{i} = {i}\n" for i in range(10))
+    both = ObfuscationOptions(
+        encode_strings=True, encode_numbers=True,
+        strong_xor=True, use_runtime=False, encoding_rounds=3,
+    )
+    strings_only = ObfuscationOptions(
+        encode_strings=True, encode_numbers=False,
+        strong_xor=True, use_runtime=False, encoding_rounds=3,
+    )
+    with_numbers = obfuscate_source(source, options=both)
+    without_numbers = obfuscate_source(source, options=strings_only)
+    scope = execute(with_numbers.code)
+    for i in range(150):
+        assert scope[f"S{i}"] == f"k{i}"
+    for i in range(10):
+        assert scope[f"N{i}"] == i
+    # Encoding the 10 real numbers must not multiply the output: the 150 string
+    # literals' keys must not have become number-decoder calls. Allow generous
+    # head-room for the 10 genuine number calls and their helper.
+    assert len(with_numbers.code) < len(without_numbers.code) * 1.25
+    # The only _sb_number_s call sites must come from the 10 real integers, not
+    # from hundreds of re-encoded string keys (the "def" line is excluded).
+    number_calls = len(re.findall(r"(?<!def )_sb_number_s_[0-9a-f]{8}\(", with_numbers.code))
+    assert number_calls <= 10, f"string keys leaked into the number pass: {number_calls}"
+
+
 def test_runtime_strong_xor_keeps_three_argument_call_shape():
     # When strong_xor is combined with the external runtime, every literal must
     # keep the heavy (data, seed, nonce) call shape the runtime decoder expects.
