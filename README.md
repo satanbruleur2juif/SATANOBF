@@ -1,5 +1,5 @@
 # W claude code for fixing error
-# SATANOBF 2.1.0
+# SATANOBF 2.1.1
 
 SATANOBF is an AST-based Python obfuscator with optional native runtime modes. It is an independent project and does not bundle or copy PyArmor code.
 
@@ -10,16 +10,12 @@ Supported interpreters: CPython 3.9 through 3.15. Native `.pyd` runtimes are bui
 Stable release:
 
 ~~~powershell
-python -m pip install --upgrade "git+https://github.com/satanbruleur2juif/SATANOBF.git@v2.1.0"
+python -m pip install --upgrade "git+https://github.com/satanbruleur2juif/SATANOBF.git@v2.1.1"
 ~~~
 
-This installs the stable v2.1.0 release.
+This installs the stable v2.1.1 release, which includes the Rust backend, Argon2id password-based encryption, and CPython 3.15 support. The v2.1.0 tag remains available as the previous release.
 
-The v2.1.0 tag remains the previous stable release. The newer Rust backend, Argon2id password-based encryption, and CPython 3.15 updates are currently on `main` until the next versioned release. To install those changes:
-
-~~~powershell
-python -m pip install --upgrade "satanobf[protect] @ git+https://github.com/satanbruleur2juif/SATANOBF.git@main"
-~~~
+> **Breaking change:** the experimental VM2 backend was removed. `--runtime vm2` no longer exists; use `--runtime vm` instead.
 
 ## Obfuscate a whole folder without typing its name
 
